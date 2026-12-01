@@ -1,0 +1,89 @@
+# Bảng theo dõi trạng thái triển khai (Implementation Status): Local AI System
+
+**Cập nhật lần cuối.** `2026-12-02`
+**Giai đoạn hiện tại.** `07. Implementation Planning` (ĐANG CHỜ CHỦ DỰ ÁN PHÊ DUYỆT KẾ HOẠCH, STOPPED FOR OWNER APPROVAL)
+**Trạng thái mã nguồn & hệ thống.** Chưa viết mã nguồn ứng dụng, chưa cài gói, chưa tải model, chưa sửa cấu hình hệ thống (`0%` thực thi).
+
+---
+
+## 1. Tiến độ theo Vòng đời Dự án (Software Factory Lifecycle)
+
+| Bước | Giai đoạn | Trạng thái | Sản phẩm bàn giao / Ghi chú |
+| :--- | :--- | :--- | :--- |
+| `01` | Project Initiation | `DONE` | Khởi tạo yêu cầu và ràng buộc cốt lõi của dự án. |
+| `02` | Investigation | `DONE` | [investigation_report.md](file:///C:/Users/huyquoc/.gemini/antigravity/brain/d15666ae-e530-45cc-8353-1c9e867a9f54/investigation_report.md) (Chỉ đọc). |
+| `03` | Independent Review | `DONE` | [investigation_review.md](file:///C:/Users/huyquoc/.gemini/antigravity/brain/d15666ae-e530-45cc-8353-1c9e867a9f54/investigation_review.md) (`READY WITH CONDITIONS`). |
+| `04` | Interrogation | `DONE` | [interrogation_decisions.md](file:///C:/Users/huyquoc/.gemini/antigravity/brain/d15666ae-e530-45cc-8353-1c9e867a9f54/interrogation_decisions.md) (`DR-01` đến `DR-09` đã khóa). |
+| `05` | Architecture RFC | `DONE` | [architecture_rfc.md](file:///C:/Users/huyquoc/.gemini/antigravity/brain/d15666ae-e530-45cc-8353-1c9e867a9f54/architecture_rfc.md) (`ADR-001` đến `ADR-007` giữ nguyên không sửa đổi). |
+| `06` | Architecture Approval (Human Gate 1) | `APPROVED` | Chủ dự án đã phê duyệt kiến trúc và cho phép chuyển sang lập kế hoạch triển khai. |
+| **`07`** | **Implementation Planning** | **`AWAITING APPROVAL`** | Đã hoàn thành bộ 7 tài liệu kế hoạch tại `f:\huy\demo-llm-coding\`, đang dừng chờ chủ dự án phê duyệt. |
+| `08` | Implementation | `NOT STARTED` | Chờ lệnh phê duyệt từ chủ dự án để bắt đầu `P1` (`T-101`). |
+| `09` | Independent Verification | `NOT STARTED` | Tương ứng Pha `P5` (`T-501` đến `T-503`). |
+| `10` | Release Approval (Human Gate 2) | `NOT STARTED` | Mở sau khi hoàn tất `V-FINAL` của Pha `P5`. |
+| `11` | Release & Deployment | `NOT STARTED` | Đóng gói phát hành v1 chính thức sau `Human Gate 2`. |
+| `12` | Operations & Maintenance | `NOT STARTED` | Vận hành hằng ngày và lộ trình mở rộng v1.1 (FIM `:9932`), v1.2 (CMake `SM 86`). |
+
+---
+
+## 2. Trạng thái Cột mốc và Cổng chất lượng (Milestones & Gates)
+
+| Mã | Hạng mục | Pha | Chủ trì xác nhận | Trạng thái | Bằng chứng nghiệm thu |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `IC-1` | Cổng tích hợp ngoại tuyến Pha 1 | `P1` | `ROLE-QA` | `PENDING` | `tests/wsl/test-phase1-offline.sh` |
+| `G1` | Cổng vòng đời nhàn rỗi WSL2 90 giây (`DR-11a`) | `P1` | `ROLE-QA` | `PENDING` | `.audit/verification-g1.log` |
+| `G2` | Cổng biên OOM `/dev/dxg` WDDM (`DR-11b`) | `P1` | `ROLE-QA` | `PENDING` | `.audit/verification-g2.log` |
+| **`M1`** | **Cột mốc 1: Hạ tầng WSL2 & Runtime sẵn sàng** | **`P1`** | **`ROLE-LEAD`** | **`PENDING`** | Hoàn tất `T-101` đến `T-111` |
+| `IC-2` | Cổng tích hợp ngoại tuyến Pha 2 | `P2` | `ROLE-QA` | `PENDING` | `tests/wsl/test-phase2-offline.sh` |
+| `G3` | Cổng đối kháng tốc độ & gọi Tool JSON (`DR-10`) | `P2` | `ROLE-QA` | `PENDING` | `.audit/g3-benchmark-report.md` |
+| **`M2`** | **Cột mốc 2: Chốt Model Coding chính thức** | **`P2`** | **`ROLE-LEAD`** | **`PENDING`** | Hoàn tất `T-201` đến `T-206` |
+| `IC-3` | Cổng tích hợp ngoại tuyến Pha 3 | `P3` | `ROLE-QA` | `PENDING` | `test-preflight-offline.sh` & `test-session-scripts.ps1` |
+| `G4` | Cổng bảo mật Loopback, Auth & Hủy SSE (`DR-11c`) | `P3` | `ROLE-QA` + `ROLE-SEC` | `PENDING` | `.audit/verification-g4.log` |
+| **`M3`** | **Cột mốc 3: Dịch vụ `systemd` & On-Demand hoàn tất** | **`P3`** | **`ROLE-LEAD`** | **`PENDING`** | Hoàn tất `T-301` đến `T-306` |
+| `IC-4` | Cổng tích hợp tài liệu & cấu hình Pha 4 | `P4` | `ROLE-QA` | `PENDING` | Kiểm tra JSON & liên kết tệp |
+| `G5` | Cổng tích hợp đầu cuối Antigravity IDE `v2.8.0` | `P4` | `ROLE-QA` + `ROLE-SEC` | `PENDING` | `.audit/verification-g5.log` |
+| **`M4`** | **Cột mốc 4: Tích hợp Antigravity IDE hoàn tất** | **`P4`** | **`ROLE-LEAD`** | **`PENDING`** | Hoàn tất `T-401` đến `T-404` |
+| `V-FINAL` | Kiểm toán bảo mật & Hồi quy Cold-Start độc lập | `P5` | `ROLE-SEC` + `ROLE-QA` | `PENDING` | `.audit/security-audit-release.md` & `independent-verification-report.md` |
+| **`M5`** | **Cột mốc 5: Sẵn sàng Human Gate 2** | **`P5`** | **`ROLE-LEAD`** | **`PENDING`** | Hoàn tất `T-501` đến `T-503` |
+
+---
+
+## 3. Bảng theo dõi chi tiết 30 Task (`T-101` đến `T-503`)
+
+| Task ID | Pha | Đợt (Wave) | Vai trò chủ trì | Tên ngắn tác vụ | Trạng thái |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `T-101` | `P1` | `Wave 1.0` (Seq) | `ROLE-LEAD` | Khởi tạo cây thư mục, `.gitignore` và `.gitattributes` | `PLANNED` |
+| `T-102` | `P1` | `Wave 1.1` (Par) | `ROLE-RUNTIME` | Tạo và xác thực `manifest/runtime.lock.json` | `PLANNED` |
+| `T-103` | `P1` | `Wave 1.1` (Par) | `ROLE-MODEL` | Tạo và xác thực `manifest/models.lock.json` | `PLANNED` |
+| `T-104` | `P1` | `Wave 1.1` (Par) | `ROLE-INFRA` | Xây dựng `scripts/windows/update-wslconfig.ps1` | `PLANNED` |
+| `T-105` | `P1` | `Wave 1.2` (Par) | `ROLE-INFRA` | Xây dựng `scripts/wsl/sanitize-wsl.sh` | `PLANNED` |
+| `T-106` | `P1` | `Wave 1.2` (Par) | `ROLE-RUNTIME` | Xây dựng `scripts/wsl/install-runtime.sh` | `PLANNED` |
+| `T-107` | `P1` | `Wave 1.3` (Seq) | `ROLE-QA` | Xây dựng và chạy bộ kiểm thử ngoại tuyến Pha 1 (`IC-1`) | `PLANNED` |
+| `T-108` | `P1` | `Wave 1.4` (Seq) | `ROLE-INFRA` + `SEC` | Thực thi `.wslconfig` và vệ sinh dịch vụ WSL2 (`DR-08`) | `PLANNED` |
+| `T-109` | `P1` | `Wave 1.5` (Seq) | `ROLE-RUNTIME` | Cài đặt `llama.cpp` `b12864` vào `/opt/local-ai` | `PLANNED` |
+| `T-110` | `P1` | `Wave 1.6` (Seq) | `ROLE-QA` | Thực nghiệm vòng đời WSL2 90 giây và nghiệm thu Cổng `G1` | `PLANNED` |
+| `T-111` | `P1` | `Wave 1.7` (Seq) | `ROLE-QA` | Thực nghiệm biên `/dev/dxg` WDDM và nghiệm thu Cổng `G2` | `PLANNED` |
+| `T-201` | `P2` | `Wave 2.1` (Par) | `ROLE-MODEL` | Xây dựng `scripts/wsl/fetch-model.sh` | `PLANNED` |
+| `T-202` | `P2` | `Wave 2.1` (Par) | `ROLE-RUNTIME` | Xây dựng `profiles/agent.env` và `profiles/fim.env.example` | `PLANNED` |
+| `T-203` | `P2` | `Wave 2.2` (Seq) | `ROLE-MODEL` | Xây dựng `scripts/wsl/benchmark.sh` | `PLANNED` |
+| `T-204` | `P2` | `Wave 2.3` (Seq) | `ROLE-QA` | Xây dựng và chạy bộ kiểm thử ngoại tuyến Pha 2 (`IC-2`) | `PLANNED` |
+| `T-205` | `P2` | `Wave 2.4` (Seq) | `ROLE-MODEL` | Tải và xác minh `sha256sum` các model ứng viên trên `ext4` | `PLANNED` |
+| `T-206` | `P2` | `Wave 2.5` (Seq) | `ROLE-MODEL` + `QA` | Chạy đối kháng `benchmark.sh`, nghiệm thu `G3` và chốt `DR-10` | `PLANNED` |
+| `T-301` | `P3` | `Wave 3.1` (Par) | `ROLE-RUNTIME` | Xây dựng cổng tiền kiểm `scripts/wsl/preflight.sh` | `PLANNED` |
+| `T-302` | `P3` | `Wave 3.1` (Par) | `ROLE-INFRA` | Xây dựng `systemd/local-ai@.service` và `deploy-service.sh` | `PLANNED` |
+| `T-303` | `P3` | `Wave 3.1` (Par) | `ROLE-API` | Xây dựng `start-session.ps1` và `stop-session.ps1` | `PLANNED` |
+| `T-304` | `P3` | `Wave 3.1` (Par) | `ROLE-QA` | Xây dựng `smoke-test.ps1` và unit test ngoại tuyến Pha 3 | `PLANNED` |
+| `T-305` | `P3` | `Wave 3.2` (Seq) | `ROLE-QA` + `INFRA` | Chạy `IC-3` và triển khai thực tế `deploy-service.sh` | `PLANNED` |
+| `T-306` | `P3` | `Wave 3.3` (Seq) | `ROLE-QA` + `SEC` | Thực thi vòng đời On-Demand và nghiệm thu Cổng `G4` | `PLANNED` |
+| `T-401` | `P4` | `Wave 4.1` (Par) | `ROLE-AGY` | Xây dựng `openvsx-setup.md` và `keybindings.sample.json` | `PLANNED` |
+| `T-402` | `P4` | `Wave 4.1` (Par) | `ROLE-API` | Xây dựng đặc tả `generic-openai/client-contract.md` | `PLANNED` |
+| `T-403` | `P4` | `Wave 4.1` (Par) | `ROLE-LEAD` | Biên soạn tài liệu vận hành tổng thể `README.md` | `PLANNED` |
+| `T-404` | `P4` | `Wave 4.2` (Seq) | `ROLE-AGY` + `QA` + `SEC` | Hợp nhất `IC-4`, tích hợp Antigravity IDE và nghiệm thu `G5` | `PLANNED` |
+| `T-501` | `P5` | `Wave 5.1` (Par) | `ROLE-SEC` | Kiểm toán bảo mật độc lập toàn hệ thống trước phát hành | `PLANNED` |
+| `T-502` | `P5` | `Wave 5.2` (Seq) | `ROLE-QA` | Kiểm thử hồi quy Cold-Start, tính lũy đẳng và Rollback | `PLANNED` |
+| `T-503` | `P5` | `Wave 5.3` (Seq) | `ROLE-LEAD` | Đối chiếu nhật ký quyết định và trình duyệt `Human Gate 2` | `PLANNED` |
+
+---
+
+## 4. Sổ theo dõi Yêu cầu Thay đổi Kiến trúc (Architecture Change Requests)
+
+- Hiện tại: **`0` ACR đang mở** (Toàn bộ `ADR-001` đến `ADR-007` đã được kiểm tra khả thi 100% ở bước lập kế hoạch).
