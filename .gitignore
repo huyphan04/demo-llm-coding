@@ -1,0 +1,10 @@
+# Model weights and partial downloads
+*.gguf
+*.part
+
+# Secrets, backups, runtime state, and audit logs
+*.key
+*.bak*
+*.pid
+*.log
+.audit/
