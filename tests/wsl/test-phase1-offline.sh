@@ -437,13 +437,17 @@ case "$cmd" in
     ;;
   show)
     has_substate=0
+    has_fragment_path=0
     has_value=0
     unit=""
     while [[ $# -gt 0 ]]; do
       case "$1" in
         -p)
           shift
-          [[ "${1:-}" == "SubState" ]] && has_substate=1
+          case "${1:-}" in
+            SubState) has_substate=1 ;;
+            FragmentPath) has_fragment_path=1 ;;
+          esac
           ;;
         --value)
           has_value=1
@@ -457,6 +461,13 @@ case "$cmd" in
     if [[ "$has_substate" -eq 1 && "$has_value" -eq 1 ]]; then
       read_state "$unit" sub dead
       printf '\n'
+      exit 0
+    fi
+    if [[ "$has_fragment_path" -eq 1 && "$has_value" -eq 1 ]]; then
+      frag_path="$(read_state "$unit" fragment_path "")"
+      if [[ -n "$frag_path" ]]; then
+        printf '%s\n' "$frag_path"
+      fi
       exit 0
     fi
     if [[ "$unit" == "cloudflared.service" && -n "${MOCK_CF_SHOW_OUT:-}" ]]; then
@@ -474,6 +485,11 @@ case "$cmd" in
   mask)
     unit="${1:?}"
     printf 'mask %s\n' "$unit" >>"$call_log"
+    frag_path="$(read_state "$unit" fragment_path "")"
+    if [[ "$frag_path" == "/etc/systemd/system/${unit}" ]]; then
+      printf "Failed to mask unit: File '%s' already exists\n" "$frag_path" >&2
+      exit 1
+    fi
     write_state "$unit" enabled masked
     exit 0
     ;;
@@ -492,11 +508,41 @@ EOF
   chmod 0755 "$mock_path"
 }
 
+write_mock_snap() {
+  local mock_path="$1"
+  cat >"$mock_path" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+
+state_dir="${MOCK_SYSTEMCTL_STATE_DIR:?}"
+snap_log="${MOCK_SNAP_CALL_LOG:?}"
+
+printf '%s\n' "$*" >>"$snap_log"
+
+if [[ "${1:-}" == "stop" && "${2:-}" == "--disable" && -n "${3:-}" && $# -eq 3 ]]; then
+  unit="snap.${3}.service"
+  printf 'inactive' > "${state_dir}/${unit}.active"
+  printf 'dead' > "${state_dir}/${unit}.sub"
+  printf 'disabled' > "${state_dir}/${unit}.enabled"
+  exit 0
+fi
+
+printf 'mock snap: unsupported command: %s\n' "$*" >&2
+exit 1
+EOF
+  chmod 0755 "$mock_path"
+}
+
 seed_unit_state() {
-  local state_dir="$1" unit="$2" active="$3" sub="$4" enabled="$5"
+  local state_dir="$1" unit="$2" active="$3" sub="$4" enabled="$5" fragment_path="${6:-}"
   printf '%s' "$active" > "${state_dir}/${unit}.active"
   printf '%s' "$sub" > "${state_dir}/${unit}.sub"
   printf '%s' "$enabled" > "${state_dir}/${unit}.enabled"
+  if [[ -n "$fragment_path" ]]; then
+    printf '%s' "$fragment_path" > "${state_dir}/${unit}.fragment_path"
+  else
+    rm -f -- "${state_dir}/${unit}.fragment_path"
+  fi
 }
 
 run_case3_sanitize_wsl() {
@@ -643,7 +689,85 @@ PY
   run_cmd env LOCAL_AI_SYSTEMCTL_BIN="$mock_systemctl" "$script" --check
   assert_rc 0 "sanitize-wsl.sh --check after --apply exits 0" || true
 
-  unset MOCK_SYSTEMCTL_STATE_DIR MOCK_SYSTEMCTL_CALL_LOG
+  local snap_case_dir="${case3_dir}/snap-fallback"
+  local snap_state_dir="${snap_case_dir}/state"
+  local snap_systemctl_log="${snap_case_dir}/systemctl.log"
+  local snap_call_log="${snap_case_dir}/snap.log"
+  local snap_backup_dir="${snap_case_dir}/backups"
+  local mock_snap="${case3_dir}/bin/snap"
+
+  mkdir -p "$snap_state_dir"
+  : >"$snap_systemctl_log"
+  : >"$snap_call_log"
+  write_mock_snap "$mock_snap"
+
+  MOCK_SYSTEMCTL_STATE_DIR="$snap_state_dir"
+  MOCK_SYSTEMCTL_CALL_LOG="$snap_systemctl_log"
+  export MOCK_SNAP_CALL_LOG="$snap_call_log"
+
+  seed_unit_state "$snap_state_dir" "snap.ollama.listener.service" "active" "running" "enabled" "/etc/systemd/system/snap.ollama.listener.service"
+  seed_unit_state "$snap_state_dir" "cloudflared.service" "active" "running" "enabled"
+  seed_unit_state "$snap_state_dir" "ssh.socket" "inactive" "listening" "enabled"
+  seed_unit_state "$snap_state_dir" "ssh.service" "active" "running" "enabled"
+  seed_unit_state "$snap_state_dir" "postgresql@18-main" "active" "running" "enabled"
+  seed_unit_state "$snap_state_dir" "redis-server" "active" "running" "enabled"
+
+  run_cmd env \
+    LOCAL_AI_SYSTEMCTL_BIN="$mock_systemctl" \
+    LOCAL_AI_SNAP_BIN="$mock_snap" \
+    LOCAL_AI_BACKUP_DIR="$snap_backup_dir" \
+    LOCAL_AI_CLOUDFLARED_CONFIG_DIRS="$cf_dir" \
+    LOCAL_AI_ALLOW_NONROOT_TMP=1 \
+    "$script" --apply
+  assert_rc 0 "sanitize-wsl.sh --apply with snapd /etc/systemd/system unit fallback exits 0" || true
+
+  local snap_calls snap_systemctl_calls
+  snap_calls="$(cat -- "$snap_call_log")"
+  snap_systemctl_calls="$(cat -- "$snap_systemctl_log")"
+
+  if [[ "$snap_calls" == "stop --disable ollama.listener" ]]; then
+    pass "sanitize-wsl.sh snapd fallback invoked snap stop --disable ollama.listener"
+  else
+    fail "sanitize-wsl.sh snapd fallback snap call" "expected 'stop --disable ollama.listener', got '${snap_calls}'"
+  fi
+
+  assert_contains "$snap_systemctl_calls" "mask snap.ollama.listener.service" "snapd fallback attempted systemctl mask snap.ollama.listener.service" || true
+  assert_contains "$snap_systemctl_calls" "disable cloudflared.service" "snapd fallback disabled cloudflared.service" || true
+  assert_contains "$snap_systemctl_calls" "disable ssh.socket" "snapd fallback disabled ssh.socket" || true
+  assert_contains "$snap_systemctl_calls" "disable ssh.service" "snapd fallback disabled ssh.service" || true
+
+  if grep -Eq 'postgresql@18-main|redis-server' "$snap_systemctl_log"; then
+    fail "sanitize-wsl.sh snapd fallback preserved units untouched" "unexpected call touching postgresql@18-main or redis-server: ${snap_systemctl_calls}"
+  else
+    pass "sanitize-wsl.sh snapd fallback did not touch postgresql@18-main or redis-server"
+  fi
+
+  if [[ "$(cat -- "${snap_state_dir}/snap.ollama.listener.service.active")" == "inactive" && "$(cat -- "${snap_state_dir}/snap.ollama.listener.service.enabled")" == "disabled" ]]; then
+    pass "sanitize-wsl.sh snapd fallback left snap.ollama.listener.service inactive and disabled"
+  else
+    fail "sanitize-wsl.sh snapd fallback unit state" "active=$(cat -- "${snap_state_dir}/snap.ollama.listener.service.active") enabled=$(cat -- "${snap_state_dir}/snap.ollama.listener.service.enabled")"
+  fi
+
+  : >"$snap_systemctl_log"
+  : >"$snap_call_log"
+  run_cmd env \
+    LOCAL_AI_SYSTEMCTL_BIN="$mock_systemctl" \
+    LOCAL_AI_SNAP_BIN="$mock_snap" \
+    LOCAL_AI_BACKUP_DIR="$snap_backup_dir" \
+    LOCAL_AI_CLOUDFLARED_CONFIG_DIRS="$cf_dir" \
+    LOCAL_AI_ALLOW_NONROOT_TMP=1 \
+    "$script" --apply
+  assert_rc 0 "sanitize-wsl.sh second --apply after snapd fallback exits 0 (idempotent)" || true
+  if [[ ! -s "$snap_systemctl_log" && ! -s "$snap_call_log" ]]; then
+    pass "sanitize-wsl.sh second --apply after snapd fallback issued zero redundant systemctl or snap mutations"
+  else
+    fail "sanitize-wsl.sh second --apply after snapd fallback idempotency" "systemctl='$(cat -- "$snap_systemctl_log")' snap='$(cat -- "$snap_call_log")'"
+  fi
+
+  run_cmd env LOCAL_AI_SYSTEMCTL_BIN="$mock_systemctl" "$script" --check
+  assert_rc 0 "sanitize-wsl.sh --check after snapd fallback --apply exits 0" || true
+
+  unset MOCK_SYSTEMCTL_STATE_DIR MOCK_SYSTEMCTL_CALL_LOG MOCK_SNAP_CALL_LOG
 }
 
 build_mock_runtime_tarballs() {
