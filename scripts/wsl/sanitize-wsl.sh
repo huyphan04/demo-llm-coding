@@ -2,7 +2,8 @@
 set -euo pipefail
 
 # Enforce DR-08 WSL2 background service hygiene:
-# - Forbidden units: stop + mask snap.ollama.listener.service;
+# - Forbidden units: stop + mask snap.ollama.listener.service (falling back to
+#   snap stop --disable and systemctl disable when unit file is in /etc/systemd/system);
 #   stop + disable cloudflared.service, ssh.socket, ssh.service.
 # - Preserved units (read-only status): postgresql@18-main, redis-server.
 # - Never touch /var/snap/ollama/common/models/blobs.
@@ -24,6 +25,7 @@ readonly PRESERVED_UNITS=(
 )
 
 SYSTEMCTL_BIN="${LOCAL_AI_SYSTEMCTL_BIN:-systemctl}"
+SNAP_BIN="${LOCAL_AI_SNAP_BIN:-snap}"
 BACKUP_DIR="${LOCAL_AI_BACKUP_DIR:-/var/backups/local-ai}"
 CLOUDFLARED_CONFIG_DIRS="${LOCAL_AI_CLOUDFLARED_CONFIG_DIRS:-/etc/cloudflared:/root/.cloudflared}"
 ALLOW_NONROOT_TMP="${LOCAL_AI_ALLOW_NONROOT_TMP:-0}"
@@ -144,6 +146,17 @@ query_unit_triple() {
   fi
   enabled="$(query_systemctl_field is-enabled "$unit")"
   printf '%s\t%s\t%s' "$active" "$sub" "$enabled"
+}
+
+query_unit_fragment_path() {
+  local unit="$1"
+  local fragment_path
+  fragment_path="$(query_systemctl_field show -p FragmentPath --value "$unit")"
+  fragment_path="${fragment_path#FragmentPath=}"
+  if [[ -z "$fragment_path" ]]; then
+    fragment_path="unknown"
+  fi
+  printf '%s' "$fragment_path"
 }
 
 is_forbidden_running() {
@@ -809,6 +822,75 @@ run_systemctl_mutating() {
   exit "$EXIT_PERMISSION_OR_PREREQ"
 }
 
+is_unit_file_exists_mask_error() {
+  local err_text="$1"
+  local unit="$2"
+  local lower="${err_text,,}"
+  if [[ "$lower" == *"already exists"* ]]; then
+    return 0
+  fi
+  [[ "$(query_unit_fragment_path "$unit")" == "/etc/systemd/system/${unit}" ]]
+}
+
+mask_or_disable_unit() {
+  local unit="$1"
+  local enabled="$2"
+
+  if [[ "$enabled" == "masked" || "$enabled" == "masked-runtime" ]]; then
+    return 0
+  fi
+
+  if [[ "$enabled" == "disabled" ]] && [[ "$(query_unit_fragment_path "$unit")" == "/etc/systemd/system/${unit}" ]]; then
+    return 0
+  fi
+
+  local out=""
+  local rc=0
+  set +e
+  out="$("$SYSTEMCTL_BIN" mask "$unit" 2>&1)"
+  rc=$?
+  set -e
+
+  if [[ "$rc" -eq 0 ]]; then
+    return 0
+  fi
+
+  if is_benign_systemctl_error "$out"; then
+    echo "INFO: systemctl mask $unit skipped ($out)" >&2
+    return 0
+  fi
+
+  if is_unit_file_exists_mask_error "$out" "$unit"; then
+    local snap_handled=0
+    if [[ "$unit" =~ ^snap\.([A-Za-z0-9].*)\.service$ ]] && command -v "$SNAP_BIN" >/dev/null 2>&1; then
+      local snap_service="${BASH_REMATCH[1]}"
+      local snap_out=""
+      local snap_rc=0
+      echo "INFO: systemctl mask $unit cannot overwrite unit file in /etc/systemd/system; using $SNAP_BIN stop --disable $snap_service" >&2
+      set +e
+      snap_out="$("$SNAP_BIN" stop --disable "$snap_service" 2>&1)"
+      snap_rc=$?
+      set -e
+      if [[ "$snap_rc" -ne 0 ]]; then
+        echo "ERROR: $SNAP_BIN stop --disable $snap_service failed (exit $snap_rc): $snap_out" >&2
+        exit "$EXIT_PERMISSION_OR_PREREQ"
+      fi
+      snap_handled=1
+    fi
+
+    local enabled_after
+    enabled_after="$(query_systemctl_field is-enabled "$unit")"
+    if [[ "$snap_handled" -eq 0 && "$enabled_after" != "disabled" && "$enabled_after" != "masked" && "$enabled_after" != "masked-runtime" && "$enabled_after" != "not-found" ]] ||
+       [[ "$enabled_after" == "enabled" || "$enabled_after" == "enabled-runtime" ]]; then
+      run_systemctl_mutating disable "$unit"
+    fi
+    return 0
+  fi
+
+  echo "ERROR: systemctl mask $unit failed (exit $rc): $out" >&2
+  exit "$EXIT_PERMISSION_OR_PREREQ"
+}
+
 enforce_forbidden_units() {
   local unit triple active sub enabled target_action
   for unit in "${FORBIDDEN_UNITS[@]}"; do
@@ -821,9 +903,7 @@ enforce_forbidden_units() {
 
     target_action="$(unit_target_action "$unit")"
     if [[ "$target_action" == "mask" ]]; then
-      if [[ "$enabled" != "masked" && "$enabled" != "masked-runtime" ]]; then
-        run_systemctl_mutating mask "$unit"
-      fi
+      mask_or_disable_unit "$unit" "$enabled"
     else
       if [[ "$enabled" != "disabled" && "$enabled" != "masked" && "$enabled" != "masked-runtime" && "$enabled" != "not-found" ]]; then
         run_systemctl_mutating disable "$unit"
