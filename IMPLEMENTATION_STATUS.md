@@ -1,8 +1,8 @@
 # Bảng theo dõi trạng thái triển khai (Implementation Status): Local AI System
 
-**Cập nhật lần cuối.** `2026-12-05`
-**Giai đoạn hiện tại.** `08. Implementation` — **Pha `P1` (`T-101` đến `T-111`, Cột mốc `M1`) HOÀN TẤT** (DỪNG BÁO CÁO CHỜ LỆNH TRƯỚC KHI SANG `P2`)
-**Trạng thái mã nguồn & hệ thống.** Hoàn thành `11/30` Task (`36.7%`, trọn vẹn Pha `P1`): khung kho mã, manifest `runtime.lock.json` & `models.lock.json`, `update-wslconfig.ps1`, `sanitize-wsl.sh`, `install-runtime.sh`, bộ kiểm thử `IC-1` (`69/69` xanh), môi trường WSL2 đã làm sạch (`ROLE-SEC PASS`), `llama.cpp b12864` CUDA 13.5 đã cài tại `/opt/local-ai/current` (`--jinja` mặc định bật) và đã chốt `DR-11a` (`G1: VM_PERSISTED`, `KeepAliveMode=disabled`) cùng `DR-11b` (`G2: WDDM_SYSMEM_SPILL`, `LOCAL_AI_MIN_FREE_VRAM_MIB=9664`).
+**Cập nhật lần cuối.** `2026-12-06`
+**Giai đoạn hiện tại.** `08. Implementation` — **Pha `P2` (`T-201` đến `T-206`, Cột mốc `M2`) HOÀN TẤT** (DỪNG BÁO CÁO CHỜ LỆNH TRƯỚC KHI SANG `P3`)
+**Trạng thái mã nguồn & hệ thống.** Hoàn thành `17/30` Task (`56.7%`, trọn vẹn Pha `P1` và `P2`): hoàn thiện `fetch-model.sh`, `profiles/agent.env` (`LOCAL_AI_MIN_FREE_VRAM_MIB=9500`), `profiles/fim.env.example`, `benchmark.sh`, bộ kiểm thử `IC-2` (`67/67` xanh), tải và xác minh `sha256sum` hai ứng viên trên `ext4`, chốt `DR-10` tại cổng `G3` (`ROLE-QA PASS`) chọn `qwen3.5-9b-q6_k` (`tg128` 32k trung vị `32.85 tok/s`, `25/25` tool JSON hợp lệ, `0` rò `<think>`, VRAM tĩnh `7822 MiB` tổng / `7262 MiB` tiến trình, Shared GPU Delta sau nạp `+3.12 MiB`) và kích hoạt symlink `/var/lib/local-ai/models/active-agent.gguf`. Không phát sinh ACR (`0` ACR).
 
 ---
 
@@ -17,7 +17,7 @@
 | `05` | Architecture RFC | `DONE` | [architecture_rfc.md](file:///C:/Users/huyquoc/.gemini/antigravity/brain/d15666ae-e530-45cc-8353-1c9e867a9f54/architecture_rfc.md) (`ADR-001` đến `ADR-007` giữ nguyên không sửa đổi). |
 | `06` | Architecture Approval (Human Gate 1) | `APPROVED` | Chủ dự án đã phê duyệt kiến trúc và cho phép chuyển sang lập kế hoạch triển khai. |
 | `07` | Implementation Planning | `APPROVED` | Chủ dự án phê duyệt bộ Kế hoạch Triển khai v1 ngày `2026-12-05`. |
-| **`08`** | **Implementation** | **`IN PROGRESS (M1 DONE)`** | Hoàn tất trọn vẹn Pha `P1` (`T-101` đến `T-111`, cột mốc `M1`); dừng báo cáo trước khi sang Pha `P2`. |
+| **`08`** | **Implementation** | **`IN PROGRESS (M2 DONE)`** | Hoàn tất trọn vẹn Pha `P1` (`T-101` đến `T-111`, `M1`) và Pha `P2` (`T-201` đến `T-206`, `M2`); dừng báo cáo sau cổng `G3` chờ lệnh sang Pha `P3`. |
 | `09` | Independent Verification | `NOT STARTED` | Tương ứng Pha `P5` (`T-501` đến `T-503`). |
 | `10` | Release Approval (Human Gate 2) | `NOT STARTED` | Mở sau khi hoàn tất `V-FINAL` của Pha `P5`. |
 | `11` | Release & Deployment | `NOT STARTED` | Đóng gói phát hành v1 chính thức sau `Human Gate 2`. |
@@ -33,9 +33,9 @@
 | `G1` | Cổng vòng đời nhàn rỗi WSL2 90 giây (`DR-11a`) | `P1` | `ROLE-QA` | `PASS` | `.audit/verification-g1.log` (`123.224s`, `VM_PERSISTED`, `KeepAliveMode=disabled`) |
 | `G2` | Cổng biên OOM `/dev/dxg` WDDM (`DR-11b`) | `P1` | `ROLE-QA` | `PASS` | `.audit/verification-g2.log` (`WDDM_SYSMEM_SPILL`, `LOCAL_AI_MIN_FREE_VRAM_MIB=9664`) |
 | **`M1`** | **Cột mốc 1: Hạ tầng WSL2 & Runtime sẵn sàng** | **`P1`** | **`ROLE-LEAD`** | **`DONE`** | Hoàn tất `T-101` đến `T-111`, `.audit/security-audit-phase1.md` (`PASS`) và `.audit/decisions.tsv` |
-| `IC-2` | Cổng tích hợp ngoại tuyến Pha 2 | `P2` | `ROLE-QA` | `PENDING` | `tests/wsl/test-phase2-offline.sh` |
-| `G3` | Cổng đối kháng tốc độ & gọi Tool JSON (`DR-10`) | `P2` | `ROLE-QA` | `PENDING` | `.audit/g3-benchmark-report.md` |
-| **`M2`** | **Cột mốc 2: Chốt Model Coding chính thức** | **`P2`** | **`ROLE-LEAD`** | **`PENDING`** | Hoàn tất `T-201` đến `T-206` |
+| `IC-2` | Cổng tích hợp ngoại tuyến Pha 2 | `P2` | `ROLE-QA` | `PASS` | `tests/wsl/test-phase2-offline.sh` (`67/67` xanh, thoát `0`, `0` byte `\r`, commit `4773abd` & bản khớp G3) |
+| `G3` | Cổng đối kháng tốc độ & gọi Tool JSON (`DR-10`) | `P2` | `ROLE-QA` | `PASS` | `.audit/g3-benchmark-report.md` (`qwen3.5-9b-q6_k` `PASS`: `32.85 tok/s` @32k, `25/25` JSON, `0` `<think>`, `active-agent.gguf` & `9500 MiB`) |
+| **`M2`** | **Cột mốc 2: Chốt Model Coding chính thức** | **`P2`** | **`ROLE-LEAD`** | **`DONE`** | Hoàn tất `T-201` đến `T-206`, `.audit/g3-benchmark-raw.json`, `active-agent.gguf -> Qwen3.5-9B-Q6_K.gguf` và `.audit/decisions.tsv` |
 | `IC-3` | Cổng tích hợp ngoại tuyến Pha 3 | `P3` | `ROLE-QA` | `PENDING` | `test-preflight-offline.sh` & `test-session-scripts.ps1` |
 | `G4` | Cổng bảo mật Loopback, Auth & Hủy SSE (`DR-11c`) | `P3` | `ROLE-QA` + `ROLE-SEC` | `PENDING` | `.audit/verification-g4.log` |
 | **`M3`** | **Cột mốc 3: Dịch vụ `systemd` & On-Demand hoàn tất** | **`P3`** | **`ROLE-LEAD`** | **`PENDING`** | Hoàn tất `T-301` đến `T-306` |
@@ -62,12 +62,12 @@
 | `T-109` | `P1` | `Wave 1.5` (Seq) | `ROLE-RUNTIME` | Cài đặt `llama.cpp` `b12864` vào `/opt/local-ai` | `DONE` (`--jinja` default on) |
 | `T-110` | `P1` | `Wave 1.6` (Seq) | `ROLE-QA` | Thực nghiệm vòng đời WSL2 90 giây và nghiệm thu Cổng `G1` | `DONE` (`VM_PERSISTED`) |
 | `T-111` | `P1` | `Wave 1.7` (Seq) | `ROLE-QA` | Thực nghiệm biên `/dev/dxg` WDDM và nghiệm thu Cổng `G2` | `DONE` (`WDDM_SYSMEM_SPILL`, `9664 MiB`) |
-| `T-201` | `P2` | `Wave 2.1` (Par) | `ROLE-MODEL` | Xây dựng `scripts/wsl/fetch-model.sh` | `PLANNED` |
-| `T-202` | `P2` | `Wave 2.1` (Par) | `ROLE-RUNTIME` | Xây dựng `profiles/agent.env` và `profiles/fim.env.example` | `PLANNED` |
-| `T-203` | `P2` | `Wave 2.2` (Seq) | `ROLE-MODEL` | Xây dựng `scripts/wsl/benchmark.sh` | `PLANNED` |
-| `T-204` | `P2` | `Wave 2.3` (Seq) | `ROLE-QA` | Xây dựng và chạy bộ kiểm thử ngoại tuyến Pha 2 (`IC-2`) | `PLANNED` |
-| `T-205` | `P2` | `Wave 2.4` (Seq) | `ROLE-MODEL` | Tải và xác minh `sha256sum` các model ứng viên trên `ext4` | `PLANNED` |
-| `T-206` | `P2` | `Wave 2.5` (Seq) | `ROLE-MODEL` + `QA` | Chạy đối kháng `benchmark.sh`, nghiệm thu `G3` và chốt `DR-10` | `PLANNED` |
+| `T-201` | `P2` | `Wave 2.1` (Par) | `ROLE-MODEL` | Xây dựng `scripts/wsl/fetch-model.sh` | `DONE` (`143cbfb`) |
+| `T-202` | `P2` | `Wave 2.1` (Par) | `ROLE-RUNTIME` | Xây dựng `profiles/agent.env` và `profiles/fim.env.example` | `DONE` (`21ad2f0`) |
+| `T-203` | `P2` | `Wave 2.2` (Seq) | `ROLE-MODEL` | Xây dựng `scripts/wsl/benchmark.sh` | `DONE` (`638118b`) |
+| `T-204` | `P2` | `Wave 2.3` (Seq) | `ROLE-QA` | Xây dựng và chạy bộ kiểm thử ngoại tuyến Pha 2 (`IC-2`) | `DONE` (`4773abd`, `67/67` xanh) |
+| `T-205` | `P2` | `Wave 2.4` (Seq) | `ROLE-MODEL` | Tải và xác minh `sha256sum` các model ứng viên trên `ext4` | `DONE` (`sha256sum` khớp 100%) |
+| `T-206` | `P2` | `Wave 2.5` (Seq) | `ROLE-MODEL` + `QA` | Chạy đối kháng `benchmark.sh`, nghiệm thu `G3` và chốt `DR-10` | `DONE` (`qwen3.5-9b-q6_k`, `9500 MiB`) |
 | `T-301` | `P3` | `Wave 3.1` (Par) | `ROLE-RUNTIME` | Xây dựng cổng tiền kiểm `scripts/wsl/preflight.sh` | `PLANNED` |
 | `T-302` | `P3` | `Wave 3.1` (Par) | `ROLE-INFRA` | Xây dựng `systemd/local-ai@.service` và `deploy-service.sh` | `PLANNED` |
 | `T-303` | `P3` | `Wave 3.1` (Par) | `ROLE-API` | Xây dựng `start-session.ps1` và `stop-session.ps1` | `PLANNED` |
@@ -86,4 +86,4 @@
 
 ## 4. Sổ theo dõi Yêu cầu Thay đổi Kiến trúc (Architecture Change Requests)
 
-- Hiện tại: **`0` ACR đang mở** (Toàn bộ `ADR-001` đến `ADR-007` giữ nguyên 100%; tại `T-109` đã xác minh `--jinja` bật mặc định trong `llama.cpp b12864` nên không phát sinh ACR cho `systemd/local-ai@.service`).
+- Hiện tại: **`0` ACR đang mở** (Toàn bộ `ADR-001` đến `ADR-007` giữ nguyên 100%; tại `T-109` đã xác minh `--jinja` bật mặc định trong `llama.cpp b12864`, và tại `T-206` model thắng cuộc `qwen3.5-9b-q6_k` vượt cổng `G3` với đúng danh sách cờ mục 3.4 RFC nên không phát sinh `ACR-001`).
