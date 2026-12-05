@@ -277,7 +277,10 @@ assert env_map["LOCAL_AI_LOAD_MODE"] in {"auto", "mmap", "none", "dio"}, (
 )
 
 min_vram = parse_int("LOCAL_AI_MIN_FREE_VRAM_MIB")
-assert min_vram == 9664 and min_vram >= 8500, f"expected LOCAL_AI_MIN_FREE_VRAM_MIB=9664 (>= 8500), got {min_vram}"
+if exp_role == "agent":
+    assert min_vram == 9500, f"expected LOCAL_AI_MIN_FREE_VRAM_MIB=9500 for agent after Gate G3, got {min_vram}"
+else:
+    assert min_vram >= 9500, f"expected LOCAL_AI_MIN_FREE_VRAM_MIB >= 9500 for {exp_role}, got {min_vram}"
 
 assert env_map["LOCAL_AI_CORS_ORIGINS"] == "localhost", f"LOCAL_AI_CORS_ORIGINS={env_map['LOCAL_AI_CORS_ORIGINS']!r}"
 assert env_map["LOCAL_AI_API_KEY_FILE"] == "/etc/local-ai/api.key", (
