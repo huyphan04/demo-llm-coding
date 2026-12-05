@@ -1,0 +1,25 @@
+{
+	"schema_version": 1,
+	"engine": "llama.cpp",
+	"release_tag": "b12864",
+	"stable_baseline": "v1.1.0",
+	"release_date": "2026-11-30",
+	"platform": "ubuntu-x64",
+	"cuda_version": "13.5",
+	"artifacts": {
+		"runtime": {
+			"filename": "llama-b12864-bin-ubuntu-cuda-13.5-x64.tar.gz",
+			"size_bytes": 231512887,
+			"sha256": "a264b53ca01823068a2035856f9e042c0b0a166aff4b4418e6241d86a4fd496a",
+			"url": "https://github.com/ggml-org/llama.cpp/releases/download/b12864/llama-b12864-bin-ubuntu-cuda-13.5-x64.tar.gz"
+		},
+		"cudart": {
+			"filename": "cudart-llama-b12864-bin-ubuntu-cuda-13.5-x64.tar.gz",
+			"size_bytes": 444080262,
+			"sha256": "c8bac87371713312b3eef65b616c87356c718bbb218e8287b220d942b5c91782",
+			"url": "https://github.com/ggml-org/llama.cpp/releases/download/b12864/cudart-llama-b12864-bin-ubuntu-cuda-13.5-x64.tar.gz"
+		}
+	},
+	"install_dir": "/opt/local-ai/releases/b12864",
+	"current_symlink": "/opt/local-ai/current"
+}
