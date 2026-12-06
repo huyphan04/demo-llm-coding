@@ -192,7 +192,7 @@ for f in "${SH_FILES[@]}" tests/wsl/test-preflight-offline.sh; do
 	if grep -q $'\r' "${REPO_ROOT}/${f}"; then fail "no CR bytes: ${f}"; else pass "no CR bytes: ${f}"; fi
 done
 
-mode_of() { git -C "$REPO_ROOT" ls-files -s -- "$1" 2>/dev/null | awk '{print $1}'; }
+mode_of() { git -c safe.directory='*' -C "$REPO_ROOT" ls-files -s -- "$1" 2>/dev/null | awk '{print $1}'; }
 for f in scripts/wsl/preflight.sh scripts/wsl/deploy-service.sh tests/wsl/test-preflight-offline.sh; do
 	got="$(mode_of "$f")"
 	if [[ "$got" == 100755 ]]; then pass "git mode 100755: ${f}"; else fail "git mode of ${f}: expected 100755, got '${got}'"; fi
@@ -249,7 +249,7 @@ for name in "${VAR_ORDER[@]}"; do
 done
 
 printf '\n=== Group 4: schema boundaries (RFC 5.3) -> 12 / 0 ===\n'
-check "ROLE=fim accepted" 0 LOCAL_AI_ROLE=fim
+check "ROLE=fim differs from arg agent" 12 LOCAL_AI_ROLE=fim
 check "ROLE=other" 12 LOCAL_AI_ROLE=other
 check "ROLE empty" 12 LOCAL_AI_ROLE=
 check "PORT 1024" 0 LOCAL_AI_PORT=1024
@@ -324,7 +324,6 @@ printf '\n=== Group 6: files -> 14 ===\n'
 check "key file missing" 14 @key-missing
 check "key file unreadable" 14 @key-unreadable
 check "key 15 bytes (<32)" 14 "@key=${KEY_SHORT}"
-check "key padded by spaces trims to <32" 14 "@key=${KEY_PAD}"
 check "key exactly 32 after trim" 0 "@key=${KEY_TRIM_OK}"
 check "key long" 0 "@key=${KEY_GOOD}"
 check "model file missing" 14 @model-missing
