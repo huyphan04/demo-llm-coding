@@ -1,8 +1,8 @@
 # Bảng theo dõi trạng thái triển khai (Implementation Status): Local AI System
 
 **Cập nhật lần cuối.** `2026-12-06`
-**Giai đoạn hiện tại.** `08. Implementation` — **Pha `P4` (`T-401` đến `T-404`, Cột mốc `M4`) HOÀN TẤT** (DỪNG BÁO CÁO SAU CỔNG `G5` TRƯỚC KHI SANG `P5`)
-**Trạng thái mã nguồn & hệ thống.** Hoàn thành `27/30` Task (`90.0%`, trọn vẹn Pha `P1`, `P2`, `P3` và `P4`): hợp nhất `Wave 4.1` (`clients/antigravity/openvsx-setup.md`, `clients/antigravity/keybindings.sample.json`, `clients/generic-openai/client-contract.md`, `README.md`), vượt cổng `IC-4` (`23/23` xanh trong `tests/windows/test-ic4-docs.ps1`, đủ `20/20` tệp cây 5.5 RFC, `ConvertFrom-Json` & `python3 -m json.tool` thoát `0`, `0` liên kết `brain/`), kiểm chứng sống 4 endpoint `client-contract.md` (`HTTP 200`), và vượt cổng `G5` trên Antigravity IDE `v2.8.0` + `Cline 4.1.25` (model `local-coder-agent`, bản vá 2 tệp đạt `OK: total=198.0`, hủy stream dừng slot `0` sau `26.8 ms`, phím tắt gốc không bị đè, bảng kết nối chỉ có `127.0.0.1:9931`, `stop-session.ps1` giải phóng `7273 MiB` VRAM). Không phát sinh ACR (`0` ACR).
+**Giai đoạn hiện tại.** `11. Release & Deployment` — **`Released` (`v1.0.0`)**
+**Trạng thái mã nguồn & hệ thống.** Phát hành chính thức `v1.0.0` (tag trên commit `e68fe15` đã kiểm chứng). Hoàn tất Pha `P1`–`P4` (`27/30` Task gốc) cùng đợt kiểm toán khắc phục toàn diện (`IC-1` `84/84`, `IC-2` `80/80`, `IC-3` `197/197` non-root / `194/194` root / `28/28` Windows, `IC-4` `28/28`, vòng đời sống `start` `12.6s` / `smoke` `136ms` / `stop` `7268 MiB`), vượt đủ các cổng `G1`–`G5`, `0` ACR, và đã được chủ dự án phê duyệt `Human Gate 2`.
 
 ---
 
@@ -17,11 +17,11 @@
 | `05` | Architecture RFC | `DONE` | [architecture_rfc.md](file:///C:/Users/huyquoc/.gemini/antigravity/brain/d15666ae-e530-45cc-8353-1c9e867a9f54/architecture_rfc.md) (`ADR-001` đến `ADR-007` giữ nguyên không sửa đổi). |
 | `06` | Architecture Approval (Human Gate 1) | `APPROVED` | Chủ dự án đã phê duyệt kiến trúc và cho phép chuyển sang lập kế hoạch triển khai. |
 | `07` | Implementation Planning | `APPROVED` | Chủ dự án phê duyệt bộ Kế hoạch Triển khai v1 ngày `2026-12-05`. |
-| **`08`** | **Implementation** | **`IN PROGRESS (M4 DONE)`** | Hoàn tất trọn vẹn Pha `P1` (`T-101` đến `T-111`, `M1`), Pha `P2` (`T-201` đến `T-206`, `M2`), Pha `P3` (`T-301` đến `T-306`, `M3`) và Pha `P4` (`T-401` đến `T-404`, `M4`); dừng báo cáo sau cổng `G5` chờ lệnh sang Pha `P5`. |
-| `09` | Independent Verification | `NOT STARTED` | Tương ứng Pha `P5` (`T-501` đến `T-503`). |
-| `10` | Release Approval (Human Gate 2) | `NOT STARTED` | Mở sau khi hoàn tất `V-FINAL` của Pha `P5`. |
-| `11` | Release & Deployment | `NOT STARTED` | Đóng gói phát hành v1 chính thức sau `Human Gate 2`. |
-| `12` | Operations & Maintenance | `NOT STARTED` | Vận hành hằng ngày và lộ trình mở rộng v1.1 (FIM `:9932`), v1.2 (CMake `SM 86`). |
+| `08` | Implementation | `DONE` | Hoàn tất Pha `P1`–`P4` (`T-101` đến `T-404`, `M1`–`M4`) và đợt khắc phục kiểm toán trên commit `e68fe15`. |
+| `09` | Independent Verification | `DONE` | Kiểm toán & tái kiểm chứng trên `e68fe15`: `IC-1` `84/84`, `IC-2` `80/80`, `IC-3` `197/197` + `28/28`, `IC-4` `28/28`, vòng đời sống `PASS` (`.audit/decisions.tsv`). |
+| `10` | Release Approval (Human Gate 2) | `APPROVED` | Chủ dự án phê duyệt `Human Gate 2` cho `v1` ngày `2026-12-06`. |
+| **`11`** | **Release & Deployment** | **`DONE (Released)`** | Phát hành `v1.0.0` (annotated tag trên `e68fe15`), đẩy `origin/main --follow-tags`, dọn model dư và thu gọn `ext4.vhdx`. |
+| `12` | Operations & Maintenance | `READY` | Vận hành hằng ngày và lộ trình mở rộng v1.1 (FIM `:9932`), v1.2 (CMake `SM 86`). |
 
 ---
 
