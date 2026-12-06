@@ -1,8 +1,8 @@
 # Bảng theo dõi trạng thái triển khai (Implementation Status): Local AI System
 
 **Cập nhật lần cuối.** `2026-12-06`
-**Giai đoạn hiện tại.** `08. Implementation` — **Pha `P3` (`T-301` đến `T-306`, Cột mốc `M3`) HOÀN TẤT** (DỪNG BÁO CÁO CHỜ LỆNH TRƯỚC KHI SANG `P4`)
-**Trạng thái mã nguồn & hệ thống.** Hoàn thành `23/30` Task (`76.7%`, trọn vẹn Pha `P1`, `P2` và `P3`): hoàn thiện `preflight.sh`, `systemd/local-ai@.service` (khớp nguyên văn mục 3.4 RFC), `deploy-service.sh`, `start-session.ps1` (`KeepAliveMode=disabled` theo `G1`), `stop-session.ps1`, `smoke-test.ps1`, bộ kiểm thử `IC-3` (`166/166` WSL + `19/19` Windows PS, phủ đủ mã `0, 10, 11, 12, 13, 14`), triển khai lũy đẳng `local-ai@agent.service` (`disabled` On-Demand, quyền `750/640/640/755/644`, khóa `api.key` bất biến qua 2 lần chạy) và vượt cổng `G4` (ký kép `ROLE-QA` + `ROLE-SEC`, đóng `DR-11c`): 2 chu kỳ liên tiếp `start -> smoke -> stop` đều thoát `0`, hủy SSE `156 ms` / `146 ms` (`< 500 ms`), CORS `https://evil.example` bị chặn không có `Access-Control-Allow-Origin`, tiến trình chạy user `local-ai` không lộ khóa, VRAM về mức nền lệch `-39` / `+29 MiB` (`< 100 MiB`). Không phát sinh ACR (`0` ACR).
+**Giai đoạn hiện tại.** `08. Implementation` — **Pha `P4` (`T-401` đến `T-404`, Cột mốc `M4`) HOÀN TẤT** (DỪNG BÁO CÁO SAU CỔNG `G5` TRƯỚC KHI SANG `P5`)
+**Trạng thái mã nguồn & hệ thống.** Hoàn thành `27/30` Task (`90.0%`, trọn vẹn Pha `P1`, `P2`, `P3` và `P4`): hợp nhất `Wave 4.1` (`clients/antigravity/openvsx-setup.md`, `clients/antigravity/keybindings.sample.json`, `clients/generic-openai/client-contract.md`, `README.md`), vượt cổng `IC-4` (`23/23` xanh trong `tests/windows/test-ic4-docs.ps1`, đủ `20/20` tệp cây 5.5 RFC, `ConvertFrom-Json` & `python3 -m json.tool` thoát `0`, `0` liên kết `brain/`), kiểm chứng sống 4 endpoint `client-contract.md` (`HTTP 200`), và vượt cổng `G5` trên Antigravity IDE `v2.8.0` + `Cline 4.1.25` (model `local-coder-agent`, bản vá 2 tệp đạt `OK: total=198.0`, hủy stream dừng slot `0` sau `26.8 ms`, phím tắt gốc không bị đè, bảng kết nối chỉ có `127.0.0.1:9931`, `stop-session.ps1` giải phóng `7273 MiB` VRAM). Không phát sinh ACR (`0` ACR).
 
 ---
 
@@ -17,7 +17,7 @@
 | `05` | Architecture RFC | `DONE` | [architecture_rfc.md](file:///C:/Users/huyquoc/.gemini/antigravity/brain/d15666ae-e530-45cc-8353-1c9e867a9f54/architecture_rfc.md) (`ADR-001` đến `ADR-007` giữ nguyên không sửa đổi). |
 | `06` | Architecture Approval (Human Gate 1) | `APPROVED` | Chủ dự án đã phê duyệt kiến trúc và cho phép chuyển sang lập kế hoạch triển khai. |
 | `07` | Implementation Planning | `APPROVED` | Chủ dự án phê duyệt bộ Kế hoạch Triển khai v1 ngày `2026-12-05`. |
-| **`08`** | **Implementation** | **`IN PROGRESS (M3 DONE)`** | Hoàn tất trọn vẹn Pha `P1` (`T-101` đến `T-111`, `M1`), Pha `P2` (`T-201` đến `T-206`, `M2`) và Pha `P3` (`T-301` đến `T-306`, `M3`); dừng báo cáo sau cổng `G4` chờ lệnh sang Pha `P4`. |
+| **`08`** | **Implementation** | **`IN PROGRESS (M4 DONE)`** | Hoàn tất trọn vẹn Pha `P1` (`T-101` đến `T-111`, `M1`), Pha `P2` (`T-201` đến `T-206`, `M2`), Pha `P3` (`T-301` đến `T-306`, `M3`) và Pha `P4` (`T-401` đến `T-404`, `M4`); dừng báo cáo sau cổng `G5` chờ lệnh sang Pha `P5`. |
 | `09` | Independent Verification | `NOT STARTED` | Tương ứng Pha `P5` (`T-501` đến `T-503`). |
 | `10` | Release Approval (Human Gate 2) | `NOT STARTED` | Mở sau khi hoàn tất `V-FINAL` của Pha `P5`. |
 | `11` | Release & Deployment | `NOT STARTED` | Đóng gói phát hành v1 chính thức sau `Human Gate 2`. |
@@ -39,9 +39,9 @@
 | `IC-3` | Cổng tích hợp ngoại tuyến Pha 3 | `P3` | `ROLE-QA` | `PASS` | `tests/wsl/test-preflight-offline.sh` (`166/166` xanh) & `tests/windows/test-session-scripts.ps1` (`19/19` xanh), thoát `0`, phủ mã `0, 10, 11, 12, 13, 14` (`4a369d3`, `6ca35e1`) |
 | `G4` | Cổng bảo mật Loopback, Auth & Hủy SSE (`DR-11c`) | `P3` | `ROLE-QA` + `ROLE-SEC` | `PASS` | `.audit/verification-g4.log` (`127.0.0.1:9931`, `401`/`200`, CORS `evil.example` chặn, hủy SSE `156 ms`/`146 ms`, user `local-ai`, VRAM delta `-39`/`+29 MiB`, 2 chu kỳ xanh) |
 | **`M3`** | **Cột mốc 3: Dịch vụ `systemd` & On-Demand hoàn tất** | **`P3`** | **`ROLE-LEAD`** | **`DONE`** | Hoàn tất `T-301` đến `T-306`, `.audit/verification-g4.log` (ký kép `ROLE-QA` + `ROLE-SEC`) và `.audit/decisions.tsv` |
-| `IC-4` | Cổng tích hợp tài liệu & cấu hình Pha 4 | `P4` | `ROLE-QA` | `PENDING` | Kiểm tra JSON & liên kết tệp |
-| `G5` | Cổng tích hợp đầu cuối Antigravity IDE `v2.8.0` | `P4` | `ROLE-QA` + `ROLE-SEC` | `PENDING` | `.audit/verification-g5.log` |
-| **`M4`** | **Cột mốc 4: Tích hợp Antigravity IDE hoàn tất** | **`P4`** | **`ROLE-LEAD`** | **`PENDING`** | Hoàn tất `T-401` đến `T-404` |
+| `IC-4` | Cổng tích hợp tài liệu & cấu hình Pha 4 | `P4` | `ROLE-QA` | `PASS` | `tests/windows/test-ic4-docs.ps1` (`23/23` xanh, cây 5.5 RFC `20/20`, `ConvertFrom-Json` & `json.tool` thoát `0`, `0` link `brain/`) |
+| `G5` | Cổng tích hợp đầu cuối Antigravity IDE `v2.8.0` | `P4` | `ROLE-QA` + `ROLE-SEC` | `PASS` | `.audit/verification-g5.log` (`local-coder-agent`, vá 2 tệp `total=198.0`, hủy UI `26.8 ms`, chỉ `127.0.0.1:9931`, thu hồi `7273 MiB` VRAM) |
+| **`M4`** | **Cột mốc 4: Tích hợp Antigravity IDE hoàn tất** | **`P4`** | **`ROLE-LEAD`** | **`DONE`** | Hoàn tất `T-401` đến `T-404`, `.audit/verification-g5.log` (ký kép `ROLE-QA` + `ROLE-SEC`) và `.audit/decisions.tsv` |
 | `V-FINAL` | Kiểm toán bảo mật & Hồi quy Cold-Start độc lập | `P5` | `ROLE-SEC` + `ROLE-QA` | `PENDING` | `.audit/security-audit-release.md` & `independent-verification-report.md` |
 | **`M5`** | **Cột mốc 5: Sẵn sàng Human Gate 2** | **`P5`** | **`ROLE-LEAD`** | **`PENDING`** | Hoàn tất `T-501` đến `T-503` |
 
@@ -74,10 +74,10 @@
 | `T-304` | `P3` | `Wave 3.1` (Par) | `ROLE-QA` | Xây dựng `smoke-test.ps1` và unit test ngoại tuyến Pha 3 | `DONE` (`c5e9450`, `4a369d3`, `6ca35e1`) |
 | `T-305` | `P3` | `Wave 3.2` (Seq) | `ROLE-QA` + `INFRA` | Chạy `IC-3` và triển khai thực tế `deploy-service.sh` | `DONE` (`185/185` xanh, `is-enabled=disabled`) |
 | `T-306` | `P3` | `Wave 3.3` (Seq) | `ROLE-QA` + `SEC` | Thực thi vòng đời On-Demand và nghiệm thu Cổng `G4` | `DONE` (`ROLE-QA` + `ROLE-SEC PASS`, `DR-11c` đóng) |
-| `T-401` | `P4` | `Wave 4.1` (Par) | `ROLE-AGY` | Xây dựng `openvsx-setup.md` và `keybindings.sample.json` | `PLANNED` |
-| `T-402` | `P4` | `Wave 4.1` (Par) | `ROLE-API` | Xây dựng đặc tả `generic-openai/client-contract.md` | `PLANNED` |
-| `T-403` | `P4` | `Wave 4.1` (Par) | `ROLE-LEAD` | Biên soạn tài liệu vận hành tổng thể `README.md` | `PLANNED` |
-| `T-404` | `P4` | `Wave 4.2` (Seq) | `ROLE-AGY` + `QA` + `SEC` | Hợp nhất `IC-4`, tích hợp Antigravity IDE và nghiệm thu `G5` | `PLANNED` |
+| `T-401` | `P4` | `Wave 4.1` (Par) | `ROLE-AGY` | Xây dựng `openvsx-setup.md` và `keybindings.sample.json` | `DONE` (`d5302b8`, `ee66a72`, `dd6fa8e`) |
+| `T-402` | `P4` | `Wave 4.1` (Par) | `ROLE-API` | Xây dựng đặc tả `generic-openai/client-contract.md` | `DONE` (`7576f8b`) |
+| `T-403` | `P4` | `Wave 4.1` (Par) | `ROLE-LEAD` | Biên soạn tài liệu vận hành tổng thể `README.md` | `DONE` (`dddd3cd`) |
+| `T-404` | `P4` | `Wave 4.2` (Seq) | `ROLE-AGY` + `QA` + `SEC` | Hợp nhất `IC-4`, tích hợp Antigravity IDE và nghiệm thu `G5` | `DONE` (`b689a0c`, `ROLE-QA` + `ROLE-SEC PASS`) |
 | `T-501` | `P5` | `Wave 5.1` (Par) | `ROLE-SEC` | Kiểm toán bảo mật độc lập toàn hệ thống trước phát hành | `PLANNED` |
 | `T-502` | `P5` | `Wave 5.2` (Seq) | `ROLE-QA` | Kiểm thử hồi quy Cold-Start, tính lũy đẳng và Rollback | `PLANNED` |
 | `T-503` | `P5` | `Wave 5.3` (Seq) | `ROLE-LEAD` | Đối chiếu nhật ký quyết định và trình duyệt `Human Gate 2` | `PLANNED` |
