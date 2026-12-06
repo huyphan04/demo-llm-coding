@@ -1,0 +1,47 @@
+[Unit]
+Description=Local AI Inference Service (%i)
+After=network.target
+
+[Service]
+Type=simple
+User=local-ai
+Group=local-ai
+SupplementaryGroups=video render
+EnvironmentFile=/etc/local-ai/%i.env
+Environment="PATH=/opt/local-ai/current:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+Environment="LD_LIBRARY_PATH=/opt/local-ai/current:/usr/lib/wsl/lib"
+ExecStartPre=/opt/local-ai/scripts/preflight.sh %i
+ExecStart=/opt/local-ai/current/llama-server \
+	--host ${LOCAL_AI_HOST} \
+	--port ${LOCAL_AI_PORT} \
+	-m ${LOCAL_AI_MODEL_PATH} \
+	--alias ${LOCAL_AI_ALIAS} \
+	--fit off \
+	-ngl 999 \
+	-c ${LOCAL_AI_CTX_SIZE} \
+	-np ${LOCAL_AI_PARALLEL} \
+	-b ${LOCAL_AI_BATCH_SIZE} \
+	-ub ${LOCAL_AI_UBATCH_SIZE} \
+	-fa on \
+	-ctk ${LOCAL_AI_CACHE_TYPE_K} \
+	-ctv ${LOCAL_AI_CACHE_TYPE_V} \
+	--cache-ram ${LOCAL_AI_CACHE_RAM_MIB} \
+	--load-mode ${LOCAL_AI_LOAD_MODE} \
+	--api-key-file ${LOCAL_AI_API_KEY_FILE} \
+	--cors-origins ${LOCAL_AI_CORS_ORIGINS} \
+	--timeout 300 \
+	--no-webui
+Restart=on-failure
+RestartSec=3
+StartLimitIntervalSec=60
+StartLimitBurst=3
+MemoryMax=12G
+OOMScoreAdjust=-200
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/opt/local-ai /var/lib/local-ai/models /etc/local-ai
+
+[Install]
+WantedBy=multi-user.target
