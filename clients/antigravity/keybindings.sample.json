@@ -1,0 +1,27 @@
+[
+	{
+		"key": "ctrl+l",
+		"command": "-cline.focusChatInput"
+	},
+	{
+		"key": "ctrl+shift+l",
+		"command": "-cline.plusButtonClicked"
+	},
+	{
+		"key": "alt+enter",
+		"command": "-cline.addToChat"
+	},
+	{
+		"key": "ctrl+alt+l",
+		"command": "cline.focusChatInput"
+	},
+	{
+		"key": "ctrl+alt+shift+l",
+		"command": "cline.plusButtonClicked"
+	},
+	{
+		"key": "ctrl+alt+enter",
+		"command": "cline.addToChat",
+		"when": "editorHasSelection"
+	}
+]
