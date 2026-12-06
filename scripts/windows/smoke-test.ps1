@@ -18,7 +18,7 @@ param(
     [int]$CancelBudgetMs = 500
 )
 
-Set-StrictMode -Version 2.0
+Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Net.Http
 
@@ -121,7 +121,9 @@ try {
     $ids = @()
     if ($models.Status -eq 200) {
         $mj = $models.Body | ConvertFrom-Json
-        if ($mj.PSObject.Properties.Name -contains 'data') { $ids = @($mj.data | ForEach-Object { $_.id }) }
+        if ($null -ne $mj -and $null -ne $mj.PSObject.Properties['data'] -and $null -ne $mj.data) {
+            $ids = @($mj.data | Where-Object { $null -ne $_ -and $null -ne $_.PSObject.Properties['id'] } | ForEach-Object { $_.id })
+        }
     }
     if ($ids -notcontains $Alias) {
         Write-Check "c1: /v1/models lists $Alias" $false "HTTP $($models.Status)"
@@ -134,7 +136,10 @@ try {
     $chatOk = $false
     if ($chat.Status -eq 200) {
         $cj = $chat.Body | ConvertFrom-Json
-        $chatOk = ($cj.PSObject.Properties.Name -contains 'choices') -and (@($cj.choices).Count -ge 1) -and ($null -ne $cj.choices[0].message)
+        if ($null -ne $cj -and $null -ne $cj.PSObject.Properties['choices'] -and (@($cj.choices).Count -ge 1)) {
+            $firstChoice = @($cj.choices)[0]
+            $chatOk = ($null -ne $firstChoice) -and ($null -ne $firstChoice.PSObject.Properties['message']) -and ($null -ne $firstChoice.message)
+        }
     }
     Write-Check 'c2: non-stream chat completion has a valid choice' $chatOk "HTTP $($chat.Status)"
     if (-not $chatOk) { Stop-Smoke 1 'chat completion invalid' }
@@ -190,9 +195,9 @@ try {
                     try {
                         $sbody = $sresp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
                         if ([int]$sresp.StatusCode -eq 200) {
-                            $slots = @($sbody | ConvertFrom-Json)
-                            $slot0 = $slots | Where-Object { $_.id -eq 0 } | Select-Object -First 1
-                            if ($null -ne $slot0 -and -not [bool]$slot0.is_processing) { $released = $true; $sw.Stop(); break }
+                            $slots = @((ConvertFrom-Json -InputObject $sbody) | ForEach-Object { $_ })
+                            $slot0 = $slots | Where-Object { $null -ne $_ -and $null -ne $_.PSObject.Properties['id'] -and $_.id -eq 0 } | Select-Object -First 1
+                            if ($null -ne $slot0 -and $null -ne $slot0.PSObject.Properties['is_processing'] -and -not [bool]$slot0.is_processing) { $released = $true; $sw.Stop(); break }
                         }
                         else { $lastErr = "HTTP $([int]$sresp.StatusCode)" }
                     }
@@ -228,4 +233,7 @@ try {
 }
 catch {
     Stop-Smoke 1 ('unexpected failure: ' + (Protect-Text $_.Exception.Message))
+}
+finally {
+    $script:Key = $null
 }

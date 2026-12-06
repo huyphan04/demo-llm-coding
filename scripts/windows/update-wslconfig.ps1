@@ -61,6 +61,28 @@ function Read-IniFile {
     }
 }
 
+function Remove-InlineIniComment {
+    param([string]$RawValue)
+
+    $inSingle = $false
+    $inDouble = $false
+    for ($i = 0; $i -lt $RawValue.Length; $i++) {
+        $ch = $RawValue[$i]
+        if ($ch -eq [char]"'" -and -not $inDouble) {
+            $inSingle = -not $inSingle
+        }
+        elseif ($ch -eq [char]'"' -and -not $inSingle) {
+            $inDouble = -not $inDouble
+        }
+        elseif (($ch -eq [char]'#' -or $ch -eq [char]';') -and -not $inSingle -and -not $inDouble) {
+            if ($i -eq 0 -or [char]::IsWhiteSpace($RawValue[$i - 1])) {
+                return $RawValue.Substring(0, $i).Trim()
+            }
+        }
+    }
+    return $RawValue.Trim()
+}
+
 function ConvertFrom-IniText {
     param([string]$Text)
 
@@ -149,7 +171,7 @@ function ConvertFrom-IniText {
             throw "Line ${lineNum}: invalid key name '$key'."
         }
 
-        $value = $line.Substring($eqIndex + 1).Trim()
+        $value = Remove-InlineIniComment -RawValue ($line.Substring($eqIndex + 1))
         $currentSection.Entries.Add([PSCustomObject]@{
             Kind    = 'Pair'
             RawLine = $line
@@ -228,15 +250,16 @@ function ConvertTo-NormalizedIniText {
     $updatedKeys = New-Object 'System.Collections.Generic.List[string]'
     $addedKeys = New-Object 'System.Collections.Generic.List[string]'
 
-    foreach ($section in $Document.Sections) {
+    $sectionsCopy = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($srcSec in $Document.Sections) {
         $kept = New-Object 'System.Collections.Generic.List[object]'
-        foreach ($entry in $section.Entries) {
+        foreach ($entry in $srcSec.Entries) {
             $isForbidden = $false
             if ($entry.Kind -eq 'Pair') {
                 foreach ($forbidden in $ForbiddenKeys) {
                     if ($entry.Key -ieq $forbidden) {
                         $isForbidden = $true
-                        $removedKeys.Add("[$($section.Name)] $($entry.Key)=$($entry.Value)")
+                        $removedKeys.Add("[$($srcSec.Name)] $($entry.Key)=$($entry.Value)")
                         break
                     }
                 }
@@ -245,12 +268,16 @@ function ConvertTo-NormalizedIniText {
                 $kept.Add($entry)
             }
         }
-        $section.Entries = $kept
+        $sectionsCopy.Add([PSCustomObject]@{
+            Name       = $srcSec.Name
+            HeaderLine = $srcSec.HeaderLine
+            Entries    = $kept
+        })
     }
 
     foreach ($rule in $RequiredRules) {
         $targetSections = New-Object 'System.Collections.Generic.List[object]'
-        foreach ($section in $Document.Sections) {
+        foreach ($section in $sectionsCopy) {
             if ($section.Name -ieq $rule.Section) {
                 $targetSections.Add($section)
             }
@@ -262,7 +289,7 @@ function ConvertTo-NormalizedIniText {
                 HeaderLine = "[$($rule.Section)]"
                 Entries    = (New-Object 'System.Collections.Generic.List[object]')
             }
-            $Document.Sections.Add($newSection)
+            $sectionsCopy.Add($newSection)
             $targetSections.Add($newSection)
         }
 
@@ -317,8 +344,8 @@ function ConvertTo-NormalizedIniText {
         $outLines.Add($line)
     }
 
-    for ($i = 0; $i -lt $Document.Sections.Count; $i++) {
-        $sec = $Document.Sections[$i]
+    for ($i = 0; $i -lt $sectionsCopy.Count; $i++) {
+        $sec = $sectionsCopy[$i]
         if ($i -gt 0 -and $outLines.Count -gt 0 -and $outLines[$outLines.Count - 1].Trim().Length -ne 0) {
             $outLines.Add('')
         }
@@ -368,12 +395,20 @@ function Write-TextAtomicallyUtf8NoBom {
     )
 
     $parentDir = [System.IO.Path]::GetDirectoryName($TargetPath)
-    $tempName = '.wslconfig.tmp.' + [Guid]::NewGuid().ToString('N')
+    $tempName = '.wslconfig.tmp.' + $PID + '.' + [Guid]::NewGuid().ToString('N') + '.staging'
     $tempPath = Join-Path $parentDir $tempName
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
     try {
-        [System.IO.File]::WriteAllText($tempPath, $Text, $utf8NoBom)
+        $bytes = $utf8NoBom.GetBytes($Text)
+        $fs = New-Object System.IO.FileStream($tempPath, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+        try {
+            $fs.Write($bytes, 0, $bytes.Length)
+            $fs.Flush($true)
+        }
+        finally {
+            $fs.Dispose()
+        }
         if ($TargetExists) {
             [System.IO.File]::Replace($tempPath, $TargetPath, [NullString]::Value)
         }
@@ -382,8 +417,8 @@ function Write-TextAtomicallyUtf8NoBom {
         }
     }
     finally {
-        if (Test-Path -LiteralPath $tempPath) {
-            Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue
+        if ([System.IO.File]::Exists($tempPath)) {
+            try { [System.IO.File]::Delete($tempPath) } catch { }
         }
     }
 }
@@ -466,6 +501,20 @@ try {
     exit 0
 }
 catch {
-    [Console]::Error.WriteLine("ERROR: $($_.Exception.Message)")
+    $ex = $_.Exception
+    [Console]::Error.WriteLine("ERROR: $($ex.Message)")
+    $cur = $ex
+    while ($null -ne $cur) {
+        if ($cur -is [System.UnauthorizedAccessException] -or $cur -is [System.Security.SecurityException]) {
+            exit 14
+        }
+        if ($cur -is [System.IO.IOException]) {
+            $hr = $cur.HResult
+            if ($hr -eq -2147024784 -or $hr -eq -2147024857) {
+                exit 10
+            }
+        }
+        $cur = $cur.InnerException
+    }
     exit 12
 }

@@ -146,6 +146,7 @@ check() {
 		case "$m" in
 			@no-env) rm -f -- "${CFG}/agent.env" ;;
 			@cr) sed -i '3s/$/\r/' "${CFG}/agent.env" ;;
+			@nul) printf '\0' >> "${CFG}/agent.env" ;;
 			@env-unreadable) if ((IS_ROOT)); then skip="root bypasses chmod"; else chmod 000 "${CFG}/agent.env"; fi ;;
 			@listen) printf 'LISTEN 0      4096       127.0.0.1:9931       0.0.0.0:*\n' > "${MOCKSTATE}/ss.out" ;;
 			@listen=*) printf 'LISTEN 0      4096       127.0.0.1:%s       0.0.0.0:*\n' "${m#@listen=}" > "${MOCKSTATE}/ss.out" ;;
@@ -206,8 +207,9 @@ if [[ ! -f "$UNIT" ]]; then
 else
 	if grep -q $'\r' "$UNIT"; then fail "no CR bytes: local-ai@.service"; else pass "no CR bytes: local-ai@.service"; fi
 	directives=(
+		'StartLimitIntervalSec=60' 'StartLimitBurst=3'
 		'Type=simple' 'User=local-ai' 'Group=local-ai' 'SupplementaryGroups=video render'
-		'EnvironmentFile=/etc/local-ai/%i.env'
+		'EnvironmentFile=-/etc/local-ai/%i.env'
 		'ExecStartPre=/opt/local-ai/scripts/preflight.sh %i'
 		'ExecStart=/opt/local-ai/current/llama-server'
 		'--host ${LOCAL_AI_HOST}' '--port ${LOCAL_AI_PORT}' '-m ${LOCAL_AI_MODEL_PATH}'
@@ -217,15 +219,30 @@ else
 		'--cache-ram ${LOCAL_AI_CACHE_RAM_MIB}' '--load-mode ${LOCAL_AI_LOAD_MODE}'
 		'--api-key-file ${LOCAL_AI_API_KEY_FILE}' '--cors-origins ${LOCAL_AI_CORS_ORIGINS}'
 		'--timeout 300' '--no-webui'
-		'Restart=on-failure' 'RestartSec=3' 'StartLimitIntervalSec=60' 'StartLimitBurst=3'
+		'Restart=on-failure' 'RestartSec=3' 'RestartPreventExitStatus=10 11 12 14'
 		'MemoryMax=12G' 'OOMScoreAdjust=-200' 'NoNewPrivileges=true' 'PrivateTmp=true'
 		'ProtectSystem=strict' 'ProtectHome=true'
-		'ReadOnlyPaths=/opt/local-ai /var/lib/local-ai/models /etc/local-ai'
+		'ReadOnlyPaths=-/opt/local-ai -/var/lib/local-ai/models -/etc/local-ai'
+		'IPAddressDeny=any' 'IPAddressAllow=127.0.0.1/32'
+		'RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK'
+		'DevicePolicy=closed' 'DeviceAllow=/dev/dxg rw'
+		'CapabilityBoundingSet=' 'RestrictNamespaces=true' 'LockPersonality=true'
+		'ProtectKernelTunables=true' 'ProtectKernelModules=true' 'ProtectControlGroups=true'
+		'ProtectKernelLogs=true' 'RestrictSUIDSGID=true' 'RestrictRealtime=true'
+		'SystemCallArchitectures=native'
 		'WantedBy=multi-user.target'
 	)
 	for d in "${directives[@]}"; do
 		if grep -qF -- "$d" "$UNIT"; then pass "unit has: ${d}"; else fail "unit missing: ${d}"; fi
 	done
+	unit_sec="$(awk '/^\[Unit\]/{on=1;next} /^\[/{on=0} on{print}' "$UNIT")"
+	svc_sec="$(awk '/^\[Service\]/{on=1;next} /^\[/{on=0} on{print}' "$UNIT")"
+	if grep -qF 'StartLimitIntervalSec=60' <<<"$unit_sec" && grep -qF 'StartLimitBurst=3' <<<"$unit_sec" &&
+	   ! grep -qF 'StartLimit' <<<"$svc_sec"; then
+		pass "unit places StartLimitIntervalSec/StartLimitBurst in [Unit], not [Service]"
+	else
+		fail "unit places StartLimitIntervalSec/StartLimitBurst in [Unit], not [Service]"
+	fi
 	allowed=" --host --port -m --alias --fit -ngl -c -np -b -ub -fa -ctk -ctv --cache-ram --load-mode --api-key-file --cors-origins --timeout --no-webui "
 	flags="$(awk '/^ExecStart=/{on=1} on{print} on && !/\\$/{exit}' "$UNIT" | grep -oE '(^|[[:space:]])--?[a-z][a-z-]*' | tr -d ' \t' | sort -u)"
 	extra=""
@@ -242,6 +259,17 @@ check "valid profile" 0
 check "env file missing" 14 @no-env
 check "env file unreadable" 14 @env-unreadable
 check "env with CR byte" 12 @cr
+check "env with NUL byte" 12 @nul
+
+reset_fixture
+write_env
+if PATH="${BIN}:${PATH}" LOCAL_AI_CONFIG_DIR="${CFG}/" LOCAL_AI_MODELS_DIR="${MODELS}/" \
+	LOCAL_AI_NVIDIA_SMI="${BIN}/nvidia-smi" LOCAL_AI_DXG_PATH="$DXG" \
+	bash "$PREFLIGHT" agent >/dev/null 2>&1; then
+	pass "trailing slash on LOCAL_AI_CONFIG_DIR and LOCAL_AI_MODELS_DIR -> rc 0"
+else
+	fail "trailing slash on LOCAL_AI_CONFIG_DIR and LOCAL_AI_MODELS_DIR -> expected rc 0"
+fi
 
 printf '\n=== Group 3: all 16 variables, missing -> 12 ===\n'
 for name in "${VAR_ORDER[@]}"; do
@@ -318,12 +346,18 @@ check "port prefix 99310 LISTEN only" 0 @listen=99310
 check "custom PORT busy" 11 LOCAL_AI_PORT=2000 @listen=2000
 check "cloudflared active" 11 @active=cloudflared.service
 check "ollama listener active" 11 @active=snap.ollama.listener.service
+check "ssh.socket active" 11 @active=ssh.socket
+check "ssh.service active" 11 @active=ssh.service
 check "unrelated unit active" 0 @active=postgresql.service
 
 printf '\n=== Group 6: files -> 14 ===\n'
 check "key file missing" 14 @key-missing
 check "key file unreadable" 14 @key-unreadable
 check "key 15 bytes (<32)" 14 "@key=${KEY_SHORT}"
+check "key padded whitespace (<32 trimmed / contains spaces)" 14 "@key=${KEY_PAD}"
+check "key comment line >=32 chars" 14 "@key=#0123456789abcdef0123456789abcdef0123456789"
+check "key multiline split keys" 14 $'@key=0123456789abcdef01\n0123456789abcdef02'
+check "key with CR byte" 14 $'@key=0123456789abcdef0123456789abcdef\r'
 check "key exactly 32 after trim" 0 "@key=${KEY_TRIM_OK}"
 check "key long" 0 "@key=${KEY_GOOD}"
 check "model file missing" 14 @model-missing
@@ -357,6 +391,52 @@ for k in "${KEY_SECRETS[@]}"; do
 	if grep -qF -- "$t" "$OUTLOG" || grep -qF -- "${t:0:12}" "$OUTLOG"; then leaked=1; fi
 done
 if ((leaked)); then fail "key content leaked into stdout/stderr"; else pass "no key content in stdout/stderr of $(grep -c . "$OUTLOG" || true) output lines"; fi
+
+printf '\n=== Group 10: deploy-service.sh offline boundaries ===\n'
+DEPLOY="${REPO_ROOT}/scripts/wsl/deploy-service.sh"
+bash "$DEPLOY" >/dev/null 2>&1; d_rc=$?
+if [[ "$d_rc" == 12 ]]; then pass "deploy-service.sh missing args -> rc 12"; else fail "deploy-service.sh missing args: expected 12, got ${d_rc}"; fi
+bash "$DEPLOY" --bogus >/dev/null 2>&1; d_rc=$?
+if [[ "$d_rc" == 12 ]]; then pass "deploy-service.sh unknown flag -> rc 12"; else fail "deploy-service.sh unknown flag: expected 12, got ${d_rc}"; fi
+
+DEPLOY_ROOT="${T}/deploy-root"
+SPACE_DIR="${T}/profile with spaces"
+mkdir -p "$DEPLOY_ROOT" "$SPACE_DIR"
+cp -- "${REPO_ROOT}/profiles/agent.env" "${SPACE_DIR}/agent.env"
+cat > "${BIN}/getent" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+cat > "${BIN}/systemctl-deploy" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+chmod +x "${BIN}/getent" "${BIN}/systemctl-deploy"
+
+sed 's/^LOCAL_AI_ROLE=agent$/LOCAL_AI_ROLE="agent"/' "${SPACE_DIR}/agent.env" > "${SPACE_DIR}/quoted.env"
+PATH="${BIN}:${PATH}" LOCAL_AI_ALLOW_NONROOT_TMP=1 LOCAL_AI_DEPLOY_ROOT="$DEPLOY_ROOT" LOCAL_AI_SYSTEMCTL_BIN="${BIN}/systemctl-deploy" \
+	bash "$DEPLOY" --role agent --profile "${SPACE_DIR}/quoted.env" >/dev/null 2>&1; d_rc=$?
+if [[ "$d_rc" == 12 ]]; then pass "deploy-service.sh rejects quoted LOCAL_AI_ROLE=\"agent\" -> rc 12"; else fail "deploy-service.sh quoted LOCAL_AI_ROLE: expected 12, got ${d_rc}"; fi
+
+mkdir -p "${DEPLOY_ROOT}/etc/local-ai"
+printf '#comment_longer_than_32_characters_0123456789\n' > "${DEPLOY_ROOT}/etc/local-ai/api.key"
+PATH="${BIN}:${PATH}" LOCAL_AI_ALLOW_NONROOT_TMP=1 LOCAL_AI_DEPLOY_ROOT="$DEPLOY_ROOT" LOCAL_AI_SYSTEMCTL_BIN="${BIN}/systemctl-deploy" \
+	bash "$DEPLOY" --role agent --profile "${SPACE_DIR}/agent.env" >/dev/null 2>&1; d_rc=$?
+if [[ "$d_rc" == 0 ]]; then pass "deploy-service.sh in /tmp deploy root with spaced profile path -> rc 0"; else fail "deploy-service.sh /tmp deploy: expected 0, got ${d_rc}"; fi
+gen_key="$(cat -- "${DEPLOY_ROOT}/etc/local-ai/api.key" 2>/dev/null || true)"
+if [[ "$gen_key" =~ ^[0-9a-f]{64}$ ]]; then
+	pass "deploy-service.sh replaced invalid #comment api.key with 64-hex CSPRNG key"
+else
+	fail "deploy-service.sh api.key regeneration check"
+fi
+PATH="${BIN}:${PATH}" LOCAL_AI_ALLOW_NONROOT_TMP=1 LOCAL_AI_DEPLOY_ROOT="$DEPLOY_ROOT" LOCAL_AI_SYSTEMCTL_BIN="${BIN}/systemctl-deploy" \
+	bash "$DEPLOY" --role agent --profile "${SPACE_DIR}/agent.env" >/dev/null 2>&1; d_rc=$?
+gen_key2="$(cat -- "${DEPLOY_ROOT}/etc/local-ai/api.key" 2>/dev/null || true)"
+if [[ "$d_rc" == 0 && "$gen_key" == "$gen_key2" ]]; then
+	pass "deploy-service.sh second run preserved valid api.key (idempotent)"
+else
+	fail "deploy-service.sh second run idempotency"
+fi
 
 printf '\n=== Summary ===\nPASS=%d FAIL=%d\n' "$PASS_COUNT" "$FAIL_COUNT"
 ((FAIL_COUNT == 0))

@@ -1,13 +1,23 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export LC_ALL=C
 umask 022
 
 tmp_dir=""
 staging_dir=""
 assemble_dir=""
+old_install_dir=""
 
 err() {
 	printf 'ERROR: %s\n' "$*" >&2
+}
+
+require_cmd() {
+	local cmd="$1"
+	if ! command -v "$cmd" >/dev/null 2>&1; then
+		err "Required command not found: ${cmd}"
+		exit 14
+	fi
 }
 
 cleanup_staging_and_assemble() {
@@ -16,6 +26,9 @@ cleanup_staging_and_assemble() {
 	fi
 	if [[ -n "$assemble_dir" ]]; then
 		rm -rf -- "$assemble_dir"
+	fi
+	if [[ -n "$old_install_dir" && ( -e "$old_install_dir" || -L "$old_install_dir" ) ]]; then
+		rm -rf -- "$old_install_dir"
 	fi
 }
 
@@ -57,6 +70,9 @@ except OSError as exc:
 
 if b"\r" in raw:
 	fail("Manifest contains carriage return (\\r) bytes (RTD-04).")
+
+if raw.startswith(b"\xef\xbb\xbf"):
+	fail("Manifest must not contain a UTF-8 BOM.")
 
 try:
 	text = raw.decode("utf-8")
@@ -102,6 +118,19 @@ install_dir = validate_abs_path(data.get("install_dir"), "install_dir")
 current_symlink = validate_abs_path(data.get("current_symlink"), "current_symlink")
 if install_dir == current_symlink:
 	fail("Manifest install_dir and current_symlink must be distinct paths.")
+
+real_tmp = os.path.realpath("/tmp")
+real_install = os.path.realpath(install_dir)
+real_symlink_parent = os.path.realpath(os.path.dirname(current_symlink))
+tmp_confined = (
+	"1"
+	if (
+		real_install != real_tmp
+		and real_install.startswith(real_tmp + "/")
+		and (real_symlink_parent == real_tmp or real_symlink_parent.startswith(real_tmp + "/"))
+	)
+	else "0"
+)
 
 artifacts = data.get("artifacts")
 if not isinstance(artifacts, dict):
@@ -162,7 +191,7 @@ cu = validate_artifact("cudart")
 if rt[0] == cu[0]:
 	fail("Manifest artifacts.runtime.filename and artifacts.cudart.filename must differ.")
 
-for line in (release_tag, install_dir, current_symlink, *rt, *cu):
+for line in (release_tag, install_dir, current_symlink, tmp_confined, *rt, *cu):
 	print(line)
 PY
 }
@@ -264,14 +293,26 @@ download_archive() {
 	local expected_sha="$4"
 	local url="$5"
 
-	# Skip curl -C - when a complete valid archive is already staged so HTTP servers do not return 416.
-	if [[ -f "$dest" ]]; then
+	if [[ -L "$dest" ]]; then
+		rm -f -- "$dest"
+	elif [[ -e "$dest" && ! -f "$dest" ]]; then
+		fail_integrity "Staging archive path '${dest}' exists and is not a regular file."
+	elif [[ -f "$dest" ]]; then
 		local existing_size
 		existing_size="$(stat -c %s -- "$dest" 2>/dev/null || echo -1)"
-		if [[ "$existing_size" == "$expected_size" ]] && verify_archive "$label" "$dest" "$expected_size" "$expected_sha" 2>/dev/null; then
-			return 0
+		if [[ ! "$existing_size" =~ ^[0-9]+$ ]]; then
+			fail_integrity "Cannot stat staged ${label} archive '${dest}'."
 		fi
-		if (( existing_size >= expected_size )); then
+		if [[ "$existing_size" == "$expected_size" ]]; then
+			if verify_archive "$label" "$dest" "$expected_size" "$expected_sha" 2>/dev/null; then
+				return 0
+			fi
+			fail_integrity "Pre-staged ${label} archive '${dest}' failed SHA-256 verification."
+		fi
+		if (( existing_size > expected_size )); then
+			fail_integrity "Pre-staged ${label} archive '${dest}' exceeds expected size (${existing_size} > ${expected_size})."
+		fi
+		if [[ "$url" == file://* ]]; then
 			rm -f -- "$dest"
 		fi
 	fi
@@ -376,19 +417,26 @@ main() {
 		exit 12
 	fi
 
+	local cmd
+	for cmd in python3 curl tar sha256sum df stat awk readlink ln mv rm mkdir chmod chown find cp grep id mktemp; do
+		require_cmd "$cmd"
+	done
+
 	if [[ ! -e "$manifest_path" || ! -f "$manifest_path" || ! -r "$manifest_path" ]]; then
 		err "Manifest file missing or unreadable: ${manifest_path}"
 		exit 14
 	fi
 
-	local manifest_output
-	if ! manifest_output="$(parse_manifest "$manifest_path")"; then
-		exit 12
+	local manifest_output=""
+	local parse_rc=0
+	manifest_output="$(parse_manifest "$manifest_path")" || parse_rc=$?
+	if [[ "$parse_rc" -ne 0 ]]; then
+		exit "$parse_rc"
 	fi
 
 	local -a fields
 	mapfile -t fields <<< "$manifest_output"
-	if [[ "${#fields[@]}" -ne 11 ]]; then
+	if [[ "${#fields[@]}" -ne 12 ]]; then
 		err "Internal error parsing manifest fields."
 		exit 12
 	fi
@@ -396,14 +444,31 @@ main() {
 	local release_tag="${fields[0]}"
 	local install_dir="${fields[1]}"
 	local current_symlink="${fields[2]}"
-	local rt_filename="${fields[3]}"
-	local rt_size="${fields[4]}"
-	local rt_sha="${fields[5]}"
-	local rt_url="${fields[6]}"
-	local cu_filename="${fields[7]}"
-	local cu_size="${fields[8]}"
-	local cu_sha="${fields[9]}"
-	local cu_url="${fields[10]}"
+	local tmp_confined="${fields[3]}"
+	local rt_filename="${fields[4]}"
+	local rt_size="${fields[5]}"
+	local rt_sha="${fields[6]}"
+	local rt_url="${fields[7]}"
+	local cu_filename="${fields[8]}"
+	local cu_size="${fields[9]}"
+	local cu_sha="${fields[10]}"
+	local cu_url="${fields[11]}"
+
+	local is_root=0
+	if [[ "$(id -u)" -eq 0 ]]; then
+		is_root=1
+	fi
+	if [[ "$is_root" -ne 1 ]]; then
+		if [[ "${LOCAL_AI_ALLOW_NONROOT_TMP:-}" != "1" || "$tmp_confined" != "1" ]]; then
+			err "Root privileges required to install runtime outside /tmp/."
+			exit 14
+		fi
+	fi
+
+	if [[ -e "$current_symlink" && ! -L "$current_symlink" ]]; then
+		err "Current symlink path '${current_symlink}' exists and is not a symlink."
+		exit 12
+	fi
 
 	local expected_marker
 	expected_marker="release_tag=${release_tag}"$'\n'"runtime_sha256=${rt_sha}"$'\n'"cudart_sha256=${cu_sha}"$'\n'
@@ -412,17 +477,6 @@ main() {
 		printf 'OK: runtime %s already verified at %s (%s -> %s)\n' \
 			"$release_tag" "$install_dir" "$current_symlink" "$install_dir"
 		exit 0
-	fi
-
-	local is_root=0
-	if [[ "$(id -u)" -eq 0 ]]; then
-		is_root=1
-	fi
-	if [[ "$is_root" -ne 1 ]]; then
-		if [[ "${LOCAL_AI_ALLOW_NONROOT_TMP:-}" != "1" || "$install_dir" != /tmp/* || "$current_symlink" != /tmp/* ]]; then
-			err "Root privileges required to install runtime outside /tmp/."
-			exit 14
-		fi
 	fi
 
 	check_disk_space "$install_dir"
@@ -462,13 +516,32 @@ main() {
 	fi
 
 	if [[ -e "$install_dir" || -L "$install_dir" ]]; then
-		rm -rf -- "$install_dir"
+		old_install_dir="${releases_parent}/.old-${release_tag}.$$"
+		rm -rf -- "$old_install_dir"
+		mv -T -- "$install_dir" "$old_install_dir"
 	fi
-	mv -- "$assemble_dir" "$install_dir"
+	if ! mv -T -- "$assemble_dir" "$install_dir"; then
+		if [[ -n "$old_install_dir" && ( -e "$old_install_dir" || -L "$old_install_dir" ) ]]; then
+			mv -T -- "$old_install_dir" "$install_dir" 2>/dev/null || true
+			old_install_dir=""
+		fi
+		fail_integrity "Failed to move assembled runtime into '${install_dir}'."
+	fi
 
-	mkdir -p -- "$(dirname -- "$current_symlink")"
-	ln -sfn -- "$install_dir" "$current_symlink"
+	local symlink_parent tmp_link
+	symlink_parent="$(dirname -- "$current_symlink")"
+	mkdir -p -- "$symlink_parent"
+	tmp_link="$(mktemp -u "${symlink_parent}/.current.tmp.XXXXXX")"
+	ln -s -- "$install_dir" "$tmp_link"
+	if ! mv -Tf -- "$tmp_link" "$current_symlink"; then
+		rm -f -- "$tmp_link"
+		fail_integrity "Failed to atomically update symlink '${current_symlink}'."
+	fi
 
+	if [[ -n "$old_install_dir" && ( -e "$old_install_dir" || -L "$old_install_dir" ) ]]; then
+		rm -rf -- "$old_install_dir"
+		old_install_dir=""
+	fi
 	rm -rf -- "$tmp_dir" "$staging_dir"
 	printf 'INSTALLED: runtime %s verified at %s (%s -> %s)\n' \
 		"$release_tag" "$install_dir" "$current_symlink" "$install_dir"

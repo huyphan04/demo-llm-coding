@@ -25,26 +25,26 @@ Thực hiện tuần tự năm bước sau từ Windows PowerShell tại thư m�
 2. Vệ sinh các dịch vụ nền trong WSL2 Ubuntu bằng [sanitize-wsl.sh](scripts/wsl/sanitize-wsl.sh). Lệnh `--apply` cần quyền `root` và lưu bản chụp trạng thái ban đầu vào `/var/backups/local-ai/wsl-services-state.json`. Script dừng và `mask` `snap.ollama.listener.service`, rồi dừng và `disable` `cloudflared.service`, `ssh.socket` và `ssh.service`. Chạy tiếp `--check` để xác nhận thoát mã `0`.
 
    ```powershell
-   wsl.exe -d Ubuntu -u root -- bash /mnt/f/huy/demo-llm-coding/scripts/wsl/sanitize-wsl.sh --apply
-   wsl.exe -d Ubuntu -u root -- bash /mnt/f/huy/demo-llm-coding/scripts/wsl/sanitize-wsl.sh --check
+   wsl.exe -d Ubuntu -u root -- bash scripts/wsl/sanitize-wsl.sh --apply
+   wsl.exe -d Ubuntu -u root -- bash scripts/wsl/sanitize-wsl.sh --check
    ```
 
 3. Cài đặt gói runtime `llama.cpp` `b12864` và `cudart` vào `/opt/local-ai/releases/b12864` bằng [install-runtime.sh](scripts/wsl/install-runtime.sh). Script đối chiếu kích thước và mã SHA-256 theo [runtime.lock.json](manifest/runtime.lock.json), kiểm tra thư viện động bằng `ldd`, và trỏ symlink `/opt/local-ai/current`.
 
    ```powershell
-   wsl.exe -d Ubuntu -u root -- bash /mnt/f/huy/demo-llm-coding/scripts/wsl/install-runtime.sh --manifest /mnt/f/huy/demo-llm-coding/manifest/runtime.lock.json
+   wsl.exe -d Ubuntu -u root -- bash scripts/wsl/install-runtime.sh --manifest manifest/runtime.lock.json
    ```
 
 4. Tải trọng số `qwen3.5-9b-q6_k` vào `/var/lib/local-ai/models/Qwen3.5-9B-Q6_K.gguf` và gắn symlink `/var/lib/local-ai/models/active-agent.gguf` bằng [fetch-model.sh](scripts/wsl/fetch-model.sh). Script kiểm tra giấy phép trong [models.lock.json](manifest/models.lock.json), kiểm tra dung lượng đĩa trống vượt mức tải cộng `10` GiB, và xác minh SHA-256.
 
    ```powershell
-   wsl.exe -d Ubuntu -u root -- bash /mnt/f/huy/demo-llm-coding/scripts/wsl/fetch-model.sh --manifest /mnt/f/huy/demo-llm-coding/manifest/models.lock.json --model-id qwen3.5-9b-q6_k --activate-role agent
+   wsl.exe -d Ubuntu -u root -- bash scripts/wsl/fetch-model.sh --manifest manifest/models.lock.json --model-id qwen3.5-9b-q6_k --activate-role agent
    ```
 
 5. Triển khai dịch vụ `systemd` cho vai trò `agent` bằng [deploy-service.sh](scripts/wsl/deploy-service.sh). Script tạo tài khoản hệ thống `local-ai` và sinh `/etc/local-ai/api.key` nếu chưa có khóa từ `32` ký tự trở lên. Sau đó, script cài đặt [preflight.sh](scripts/wsl/preflight.sh), [agent.env](profiles/agent.env) và [local-ai@.service](systemd/local-ai@.service), rồi chạy `systemctl daemon-reload`.
 
    ```powershell
-   wsl.exe -d Ubuntu -u root -- bash /mnt/f/huy/demo-llm-coding/scripts/wsl/deploy-service.sh --role agent --profile /mnt/f/huy/demo-llm-coding/profiles/agent.env
+   wsl.exe -d Ubuntu -u root -- bash scripts/wsl/deploy-service.sh --role agent --profile profiles/agent.env
    ```
 
 ## Bắt đầu và kết thúc phiên hằng ngày
@@ -98,7 +98,7 @@ Bảng sau tổng hợp ý nghĩa mã thoát `0` và các mã lỗi chuẩn từ
 | `13` | Quá thời gian chờ hoặc hủy chậm | `start-session.ps1`, `smoke-test.ps1` | `/health` không sẵn sàng trong `TimeoutSec` giây hoặc slot `0` giải phóng chậm hơn `500` ms khi hủy SSE. |
 | `14` | Thiếu tệp hoặc thiếu quyền | `sanitize-wsl.sh`, `install-runtime.sh`, `fetch-model.sh`, `deploy-service.sh`, `preflight.sh`, `start-session.ps1`, `smoke-test.ps1` | Chạy thiếu quyền `root`, thiếu nhóm `video` hoặc `render`, thiếu tệp đầu vào, hoặc `api.key` ngắn hơn `32` ký tự. |
 
-Ngoài các mã trên, `start-session.ps1`, `stop-session.ps1` và `smoke-test.ps1` trả mã `1` cho lỗi vận hành hoặc HTTP khác. Riêng `deploy-service.sh` trả mã `2` khi thiếu hoặc sai cờ `--role` và `--profile`.
+Ngoài các mã trên, `start-session.ps1`, `stop-session.ps1` và `smoke-test.ps1` trả mã `1` cho lỗi vận hành hoặc HTTP khác. Khi thiếu hoặc sai cờ dòng lệnh `--role` và `--profile`, `deploy-service.sh` trả mã `12`.
 
 ### Khắc phục mã thoát `10`
 
@@ -133,8 +133,8 @@ Kiểm tra đúng thành phần trả về mã `11` và áp dụng lệnh sửa 
 2. Nếu `sanitize-wsl.sh --check` thoát mã `11` hoặc [preflight.sh](scripts/wsl/preflight.sh) phát hiện `cloudflared.service` hay `snap.ollama.listener.service` đang chạy, vệ sinh lại dịch vụ nền WSL2.
 
    ```powershell
-   wsl.exe -d Ubuntu -u root -- bash /mnt/f/huy/demo-llm-coding/scripts/wsl/sanitize-wsl.sh --apply
-   wsl.exe -d Ubuntu -u root -- bash /mnt/f/huy/demo-llm-coding/scripts/wsl/sanitize-wsl.sh --check
+   wsl.exe -d Ubuntu -u root -- bash scripts/wsl/sanitize-wsl.sh --apply
+   wsl.exe -d Ubuntu -u root -- bash scripts/wsl/sanitize-wsl.sh --check
    ```
 
 3. Nếu [preflight.sh](scripts/wsl/preflight.sh) hoặc [smoke-test.ps1](scripts/windows/smoke-test.ps1) báo cổng `9931` đã bị chiếm hoặc lắng nghe sai địa chỉ, kiểm tra tiến trình giữ cổng trên cả WSL2 và Windows.
@@ -151,8 +151,8 @@ Kiểm tra đúng thành phần trả về mã `11` và áp dụng lệnh sửa 
 1. Nếu [preflight.sh](scripts/wsl/preflight.sh) hoặc [deploy-service.sh](scripts/wsl/deploy-service.sh) báo byte `\r` hoặc sai khóa trong hồ sơ, chuyển tệp nguồn về LF trên Ubuntu rồi triển khai lại dịch vụ.
 
    ```powershell
-   wsl.exe -d Ubuntu -u root -- sed -i 's/\r$//' /mnt/f/huy/demo-llm-coding/profiles/agent.env
-   wsl.exe -d Ubuntu -u root -- bash /mnt/f/huy/demo-llm-coding/scripts/wsl/deploy-service.sh --role agent --profile /mnt/f/huy/demo-llm-coding/profiles/agent.env
+   wsl.exe -d Ubuntu -u root -- sed -i 's/\r$//' profiles/agent.env
+   wsl.exe -d Ubuntu -u root -- bash scripts/wsl/deploy-service.sh --role agent --profile profiles/agent.env
    ```
 
 2. Nếu [install-runtime.sh](scripts/wsl/install-runtime.sh) hoặc [fetch-model.sh](scripts/wsl/fetch-model.sh) báo sai `size_bytes`, sai `sha256`, hoặc lỗi tải xuống, chạy lại lệnh cài đặt để tải bản sạch. Nếu một tệp `.gguf` đã tồn tại trên đĩa bị hỏng, xóa tệp đó trước khi chạy lại `fetch-model.sh`.
@@ -214,7 +214,7 @@ powershell -ExecutionPolicy Bypass -File scripts/windows/smoke-test.ps1 -Port 99
 Bạn cũng có thể dùng [fetch-model.sh](scripts/wsl/fetch-model.sh) với `--model-id <old-model-id> --activate-role agent` để xác minh SHA-256 trước khi đổi symlink.
 
 ```powershell
-wsl.exe -d Ubuntu -u root -- bash /mnt/f/huy/demo-llm-coding/scripts/wsl/fetch-model.sh --manifest /mnt/f/huy/demo-llm-coding/manifest/models.lock.json --model-id <old-model-id> --activate-role agent
+wsl.exe -d Ubuntu -u root -- bash scripts/wsl/fetch-model.sh --manifest manifest/models.lock.json --model-id <old-model-id> --activate-role agent
 ```
 
 ### Rollback tệp `.wslconfig`

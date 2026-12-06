@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export LC_ALL=C
 
 # Enforce DR-08 WSL2 background service hygiene:
 # - Forbidden units: stop + mask snap.ollama.listener.service (falling back to
@@ -125,33 +126,73 @@ trim_single_line() {
 }
 
 query_systemctl_field() {
-  local out=""
-  out="$("$SYSTEMCTL_BIN" "$@" 2>/dev/null || true)"
+  local subcmd="$1"
+  local out="" err_file rc=0
+  err_file="$(mktemp /tmp/.sanitize-systemctl-err.XXXXXX)"
+  set +e
+  out="$("$SYSTEMCTL_BIN" "$@" 2>"$err_file")"
+  rc=$?
+  set -e
+  local err_text=""
+  err_text="$(cat -- "$err_file" 2>/dev/null || true)"
+  rm -f -- "$err_file"
+
   out="$(trim_single_line "$out")"
-  if [[ -z "$out" ]]; then
-    printf '%s' "unknown"
-  else
-    printf '%s' "$out"
+  err_text="$(trim_single_line "$err_text")"
+
+  if [[ "$subcmd" == "show" ]]; then
+    if [[ "$rc" -ne 0 ]] && ! is_benign_systemctl_error "$err_text"; then
+      echo "ERROR: $SYSTEMCTL_BIN $* failed (exit $rc): ${err_text:-unknown error}" >&2
+      exit "$EXIT_PERMISSION_OR_PREREQ"
+    fi
+    if [[ -z "$out" ]]; then
+      printf '%s' "unknown"
+    else
+      printf '%s' "$out"
+    fi
+    return 0
   fi
+
+  if [[ -n "$out" ]]; then
+    printf '%s' "$out"
+    return 0
+  fi
+
+  if [[ "$rc" -eq 0 ]]; then
+    printf '%s' "unknown"
+    return 0
+  fi
+
+  if is_benign_systemctl_error "$err_text"; then
+    if [[ "$subcmd" == "is-enabled" ]]; then
+      printf '%s' "not-found"
+    else
+      printf '%s' "inactive"
+    fi
+    return 0
+  fi
+
+  echo "ERROR: $SYSTEMCTL_BIN $* failed (exit $rc): ${err_text:-empty output}" >&2
+  exit "$EXIT_PERMISSION_OR_PREREQ"
 }
 
 query_unit_triple() {
   local unit="$1"
   local active sub enabled
-  active="$(query_systemctl_field is-active "$unit")"
-  sub="$(query_systemctl_field show -p SubState --value "$unit")"
+  active="$(query_systemctl_field is-active "$unit")" || exit $?
+  sub="$(query_systemctl_field show -p SubState --value "$unit")" || exit $?
   sub="${sub#SubState=}"
   if [[ -z "$sub" ]]; then
     sub="unknown"
   fi
-  enabled="$(query_systemctl_field is-enabled "$unit")"
+  enabled="$(query_systemctl_field is-enabled "$unit")" || exit $?
   printf '%s\t%s\t%s' "$active" "$sub" "$enabled"
 }
 
 query_unit_fragment_path() {
   local unit="$1"
   local fragment_path
-  fragment_path="$(query_systemctl_field show -p FragmentPath --value "$unit")"
+  fragment_path="$(query_systemctl_field show -p FragmentPath --value "$unit")" || exit $?
   fragment_path="${fragment_path#FragmentPath=}"
   if [[ -z "$fragment_path" ]]; then
     fragment_path="unknown"
@@ -180,8 +221,10 @@ unit_target_action() {
   fi
 }
 
+AUDIT_VIOLATIONS=0
+
 audit_and_print_summary() {
-  local violations=0
+  AUDIT_VIOLATIONS=0
   local unit triple active sub enabled status
 
   printf '%-30s  %-10s  %-12s  %-12s  %-12s  %s\n' \
@@ -190,11 +233,11 @@ audit_and_print_summary() {
     "------------------------------" "----------" "------------" "------------" "------------" "---------"
 
   for unit in "${FORBIDDEN_UNITS[@]}"; do
-    triple="$(query_unit_triple "$unit")"
+    triple="$(query_unit_triple "$unit")" || exit $?
     IFS=$'\t' read -r active sub enabled <<<"$triple"
     if is_forbidden_running "$active" "$sub"; then
       status="VIOLATION"
-      violations=$((violations + 1))
+      AUDIT_VIOLATIONS=$((AUDIT_VIOLATIONS + 1))
     else
       status="OK"
     fi
@@ -203,25 +246,23 @@ audit_and_print_summary() {
   done
 
   for unit in "${PRESERVED_UNITS[@]}"; do
-    triple="$(query_unit_triple "$unit")"
+    triple="$(query_unit_triple "$unit")" || exit $?
     IFS=$'\t' read -r active sub enabled <<<"$triple"
     printf '%-30s  %-10s  %-12s  %-12s  %-12s  %s\n' \
       "$unit" "preserved" "$active" "$sub" "$enabled" "PRESERVED"
   done
-
-  return "$violations"
 }
 
 capture_baseline_snapshot() {
   local snapshot_file="${BACKUP_DIR}/wsl-services-state.json"
 
-  if ! mkdir -p "$BACKUP_DIR"; then
+  if ! (umask 0077 && mkdir -p -- "$BACKUP_DIR"); then
     echo "ERROR: Cannot create backup directory: $BACKUP_DIR" >&2
     exit "$EXIT_PERMISSION_OR_PREREQ"
   fi
-  chmod 0700 "$BACKUP_DIR"
+  chmod 0700 -- "$BACKUP_DIR"
   if [[ "$(id -u)" -eq 0 ]]; then
-    chown root:root "$BACKUP_DIR"
+    chown root:root -- "$BACKUP_DIR"
   fi
 
   if [[ -s "$snapshot_file" ]]; then
@@ -345,7 +386,11 @@ def remember_secret(val):
     if val is None:
         return
     s = str(val).strip().strip("\"'")
-    if len(s) >= 4 and s != "[REDACTED]" and s.lower() not in ("true", "false", "null", "none"):
+    if (
+        len(s) >= 8
+        and s != "[REDACTED]"
+        and s.lower() not in ("true", "false", "null", "none", "cloudflared", "localhost")
+    ):
         seen_secrets.add(s)
 
 
@@ -416,6 +461,17 @@ def redact_secrets_in_text(text):
         return f"{match.group(1)}[REDACTED]@"
 
     s = re.sub(r"([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s@]+:[^/\s@]+)@", _repl_userinfo, s)
+
+    def _repl_query_secret(match):
+        remember_secret(match.group(3))
+        return f"{match.group(1)}{match.group(2)}=[REDACTED]"
+
+    s = re.sub(
+        r"([?&;#])([A-Za-z0-9_.-]*?(?:token|secret|key|pass|passwd|password|auth|credential|bearer|sig|signature))=([^&#\s\"']+)",
+        _repl_query_secret,
+        s,
+        flags=re.IGNORECASE,
+    )
 
     for sec in sorted(seen_secrets, key=len, reverse=True):
         if sec in s:
@@ -730,13 +786,15 @@ for cpath in candidate_files:
         ingress_targets.append(target)
 
 
-def sanitize_recursive(obj):
+def sanitize_recursive(obj, parent_key=None):
     if isinstance(obj, str):
+        if parent_key in ("path", "source"):
+            return obj
         return redact_secrets_in_text(obj)
     if isinstance(obj, list):
-        return [sanitize_recursive(v) for v in obj]
+        return [sanitize_recursive(v, parent_key=parent_key) for v in obj]
     if isinstance(obj, dict):
-        return {k: sanitize_recursive(v) for k, v in obj.items()}
+        return {k: sanitize_recursive(v, parent_key=k) for k, v in obj.items()}
     return obj
 
 
@@ -754,9 +812,6 @@ payload = {
 }
 
 serialized = json.dumps(payload, indent=2) + "\n"
-for sec in sorted(seen_secrets, key=len, reverse=True):
-    if sec in serialized:
-        serialized = serialized.replace(sec, "[REDACTED]")
 
 tmp_path = None
 try:
@@ -825,22 +880,25 @@ run_systemctl_mutating() {
 is_unit_file_exists_mask_error() {
   local err_text="$1"
   local unit="$2"
+  local frag_path="$3"
   local lower="${err_text,,}"
   if [[ "$lower" == *"already exists"* ]]; then
     return 0
   fi
-  [[ "$(query_unit_fragment_path "$unit")" == "/etc/systemd/system/${unit}" ]]
+  [[ "$frag_path" == "/etc/systemd/system/${unit}" ]]
 }
 
 mask_or_disable_unit() {
   local unit="$1"
   local enabled="$2"
 
-  if [[ "$enabled" == "masked" || "$enabled" == "masked-runtime" ]]; then
+  if [[ "$enabled" == "masked" || "$enabled" == "masked-runtime" || "$enabled" == "not-found" ]]; then
     return 0
   fi
 
-  if [[ "$enabled" == "disabled" ]] && [[ "$(query_unit_fragment_path "$unit")" == "/etc/systemd/system/${unit}" ]]; then
+  local frag_path
+  frag_path="$(query_unit_fragment_path "$unit")" || exit $?
+  if [[ "$enabled" != "enabled" && "$enabled" != "enabled-runtime" ]] && [[ "$frag_path" == "/etc/systemd/system/${unit}" ]]; then
     return 0
   fi
 
@@ -860,7 +918,7 @@ mask_or_disable_unit() {
     return 0
   fi
 
-  if is_unit_file_exists_mask_error "$out" "$unit"; then
+  if is_unit_file_exists_mask_error "$out" "$unit" "$frag_path"; then
     local snap_handled=0
     if [[ "$unit" =~ ^snap\.([A-Za-z0-9].*)\.service$ ]] && command -v "$SNAP_BIN" >/dev/null 2>&1; then
       local snap_service="${BASH_REMATCH[1]}"
@@ -880,9 +938,19 @@ mask_or_disable_unit() {
 
     local enabled_after
     enabled_after="$(query_systemctl_field is-enabled "$unit")"
-    if [[ "$snap_handled" -eq 0 && "$enabled_after" != "disabled" && "$enabled_after" != "masked" && "$enabled_after" != "masked-runtime" && "$enabled_after" != "not-found" ]] ||
-       [[ "$enabled_after" == "enabled" || "$enabled_after" == "enabled-runtime" ]]; then
-      run_systemctl_mutating disable "$unit"
+    if [[ "$snap_handled" -eq 0 ]]; then
+      if [[ "$enabled_after" != "disabled" && "$enabled_after" != "masked" && "$enabled_after" != "masked-runtime" && "$enabled_after" != "not-found" && "$enabled_after" != "static" && "$enabled_after" != "indirect" ]]; then
+        run_systemctl_mutating disable "$unit"
+      fi
+    elif [[ "$enabled_after" == "enabled" || "$enabled_after" == "enabled-runtime" ]]; then
+      local dis_out="" dis_rc=0
+      set +e
+      dis_out="$("$SYSTEMCTL_BIN" disable "$unit" 2>&1)"
+      dis_rc=$?
+      set -e
+      if [[ "$dis_rc" -ne 0 ]] && ! is_benign_systemctl_error "$dis_out"; then
+        echo "WARN: systemctl disable $unit returned $dis_rc after snap stop --disable ($dis_out)" >&2
+      fi
     fi
     return 0
   fi
@@ -919,7 +987,8 @@ main() {
   require_cmd "$SYSTEMCTL_BIN"
 
   if [[ "$mode" == "check" ]]; then
-    if audit_and_print_summary; then
+    audit_and_print_summary
+    if [[ "$AUDIT_VIOLATIONS" -eq 0 ]]; then
       echo "CHECK PASSED: All forbidden WSL2 services are inactive/not-listening."
       exit "$EXIT_OK"
     else
@@ -934,7 +1003,8 @@ main() {
   capture_baseline_snapshot
   enforce_forbidden_units
 
-  if audit_and_print_summary; then
+  audit_and_print_summary
+  if [[ "$AUDIT_VIOLATIONS" -eq 0 ]]; then
     echo "APPLY PASSED: Forbidden WSL2 services sanitized; baseline saved to ${BACKUP_DIR}/wsl-services-state.json."
     exit "$EXIT_OK"
   else

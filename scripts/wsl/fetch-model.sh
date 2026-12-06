@@ -1,11 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export LC_ALL=C
 umask 022
 
 readonly EXIT_OK=0
 readonly EXIT_INSUFFICIENT_SPACE=10
 readonly EXIT_INVALID_OR_INTEGRITY=12
 readonly EXIT_PREREQ_OR_PRIVILEGE=14
+
+pending_tmp=()
+
+cleanup_tmp() {
+	local f
+	for f in ${pending_tmp[@]+"${pending_tmp[@]}"}; do
+		rm -f -- "$f"
+	done
+}
+trap cleanup_tmp EXIT
 
 err() {
 	printf 'ERROR: %s\n' "$*" >&2
@@ -124,6 +135,10 @@ for idx, entry in enumerate(models):
 if target is None:
 	fail(f"Model id '{model_id}' not found in manifest '{manifest_path}'.")
 
+model_role = target.get("role")
+if model_role not in ("agent", "fim"):
+	fail(f"Model '{model_id}' role must be 'agent' or 'fim', got {model_role!r}.")
+
 model_license = target.get("license")
 if not isinstance(model_license, str) or model_license not in allowed_licenses:
 	fail(
@@ -207,6 +222,7 @@ for line in (
 	url_mode,
 	download_url,
 	tmp_confined,
+	model_role,
 ):
 	print(line)
 PY
@@ -219,6 +235,15 @@ write_sidecar() {
 	local expected_size="$4"
 	local is_root="$5"
 
+	if [[ -L "$final_file" || ! -f "$final_file" ]]; then
+		err "Verified model '${final_file}' is not a regular file."
+		exit "$EXIT_INVALID_OR_INTEGRITY"
+	fi
+	if [[ -L "$sidecar_file" || ( -e "$sidecar_file" && ! -f "$sidecar_file" ) ]]; then
+		err "Sidecar path '${sidecar_file}' exists and is not a regular file."
+		exit "$EXIT_INVALID_OR_INTEGRITY"
+	fi
+
 	local stat_out cur_inode cur_mtime cur_size
 	if ! stat_out="$(stat -c '%i %Y %s' -- "$final_file" 2>/dev/null)"; then
 		err "Failed to stat verified model '${final_file}'."
@@ -230,20 +255,36 @@ write_sidecar() {
 		exit "$EXIT_INVALID_OR_INTEGRITY"
 	fi
 
-	local tmp_sidecar="${sidecar_file}.tmp.$$"
-	local content
+	local sidecar_dir tmp_sidecar content
+	sidecar_dir="$(dirname -- "$sidecar_file")"
+	if ! tmp_sidecar="$(mktemp "${sidecar_dir}/.${sidecar_file##*/}.tmp.XXXXXX" 2>/dev/null)"; then
+		err "Failed to create temporary sidecar in '${sidecar_dir}'."
+		exit "$EXIT_PREREQ_OR_PRIVILEGE"
+	fi
+	pending_tmp+=("$tmp_sidecar")
 	content="sha256=${expected_sha}"$'\n'"size_bytes=${cur_size}"$'\n'"inode=${cur_inode}"$'\n'"mtime=${cur_mtime}"$'\n'
-	rm -f -- "$tmp_sidecar"
 	if ! printf '%s' "$content" > "$tmp_sidecar"; then
 		rm -f -- "$tmp_sidecar"
 		err "Failed to write sidecar '${sidecar_file}'."
 		exit "$EXIT_PREREQ_OR_PRIVILEGE"
 	fi
-	chmod 0644 -- "$tmp_sidecar"
-	if [[ "$is_root" -eq 1 ]]; then
-		chown root:root -- "$tmp_sidecar"
+	if ! chmod 0644 -- "$tmp_sidecar"; then
+		rm -f -- "$tmp_sidecar"
+		err "Failed to chmod sidecar '${sidecar_file}'."
+		exit "$EXIT_PREREQ_OR_PRIVILEGE"
 	fi
-	mv -f -- "$tmp_sidecar" "$sidecar_file"
+	if [[ "$is_root" -eq 1 ]]; then
+		if ! chown root:root -- "$tmp_sidecar"; then
+			rm -f -- "$tmp_sidecar"
+			err "Failed to chown sidecar '${sidecar_file}'."
+			exit "$EXIT_PREREQ_OR_PRIVILEGE"
+		fi
+	fi
+	if ! mv -Tf -- "$tmp_sidecar" "$sidecar_file"; then
+		rm -f -- "$tmp_sidecar"
+		err "Failed to atomically move sidecar '${sidecar_file}'."
+		exit "$EXIT_PREREQ_OR_PRIVILEGE"
+	fi
 }
 
 activate_role_symlink() {
@@ -252,17 +293,35 @@ activate_role_symlink() {
 	local role="$3"
 	local link_path="${models_dir}/active-${role}.gguf"
 
-	if [[ -d "$link_path" && ! -L "$link_path" ]]; then
-		err "Cannot activate role '${role}': '${link_path}' is a directory."
+	if [[ -e "$link_path" && ! -L "$link_path" ]]; then
+		err "Cannot activate role '${role}': '${link_path}' exists and is not a symlink."
 		exit "$EXIT_INVALID_OR_INTEGRITY"
 	fi
 
-	local current_target=""
 	if [[ -L "$link_path" ]]; then
+		local current_target resolved_link resolved_final
 		current_target="$(readlink -- "$link_path" 2>/dev/null || true)"
+		if [[ "$current_target" == "$final_file" ]]; then
+			return 0
+		fi
+		resolved_link="$(readlink -f -- "$link_path" 2>/dev/null || true)"
+		resolved_final="$(readlink -f -- "$final_file" 2>/dev/null || true)"
+		if [[ -n "$resolved_link" && "$resolved_link" == "$resolved_final" ]]; then
+			return 0
+		fi
 	fi
-	if [[ "$current_target" != "$final_file" ]]; then
-		ln -sfn -- "$final_file" "$link_path"
+
+	local tmp_link
+	tmp_link="$(mktemp -u "${models_dir}/.active-${role}.gguf.tmp.XXXXXX")"
+	pending_tmp+=("$tmp_link")
+	if ! ln -s -- "$final_file" "$tmp_link"; then
+		err "Failed to create temporary symlink for '${link_path}'."
+		exit "$EXIT_PREREQ_OR_PRIVILEGE"
+	fi
+	if ! mv -Tf -- "$tmp_link" "$link_path"; then
+		rm -f -- "$tmp_link"
+		err "Failed to atomically update symlink '${link_path}'."
+		exit "$EXIT_PREREQ_OR_PRIVILEGE"
 	fi
 }
 
@@ -288,11 +347,11 @@ check_sidecar_matches() {
 
 	local expected_content actual_content
 	expected_content="sha256=${expected_sha}"$'\n'"size_bytes=${cur_size}"$'\n'"inode=${cur_inode}"$'\n'"mtime=${cur_mtime}"$'\n'
-	actual_content="$(cat -- "$sidecar_file" 2>/dev/null; printf 'x')" || return 1
+	actual_content="$(cat -- "$sidecar_file" 2>/dev/null && printf 'x')" || return 1
 	[[ "${actual_content%x}" == "$expected_content" ]]
 }
 
-check_existing_model() {
+verify_existing_model() {
 	local models_dir="$1"
 	local model_id="$2"
 	local filename="$3"
@@ -303,11 +362,8 @@ check_existing_model() {
 	local is_root="$8"
 
 	local final_file="${models_dir}/${filename}"
+	local part_file="${models_dir}/${filename}.part"
 	local sidecar_file="${models_dir}/.${filename}.sha256"
-
-	if [[ ! -e "$final_file" && ! -L "$final_file" ]]; then
-		return 1
-	fi
 
 	if [[ -L "$final_file" || ! -f "$final_file" ]]; then
 		err "Existing model path '${final_file}' is not a regular file; refusing to overwrite."
@@ -324,6 +380,10 @@ check_existing_model() {
 	if [[ "$cur_size" != "$expected_size" ]]; then
 		err "Existing model '${final_file}' size mismatch (${cur_size} != ${expected_size}); refusing to overwrite silently."
 		exit "$EXIT_INVALID_OR_INTEGRITY"
+	fi
+
+	if [[ -L "$part_file" || -f "$part_file" ]]; then
+		rm -f -- "$part_file" 2>/dev/null || true
 	fi
 
 	if [[ "$verify_full" -eq 0 ]] && check_sidecar_matches "$sidecar_file" "$expected_sha" "$cur_size" "$cur_inode" "$cur_mtime" "$is_root"; then
@@ -346,13 +406,23 @@ check_existing_model() {
 		activate_role_symlink "$models_dir" "$final_file" "$activate_role"
 	fi
 	printf 'OK: model %s verified at %s (sha256sum)\n' "$model_id" "$final_file"
-	return 0
 }
 
 check_disk_space() {
 	local models_dir="$1"
 	local size_bytes="$2"
 	local headroom_bytes="$3"
+	local part_file="$4"
+	local url_mode="$5"
+
+	local existing_part_bytes=0
+	if [[ "$url_mode" == "https" && ! -L "$part_file" && -f "$part_file" ]]; then
+		local st_size
+		st_size="$(stat -c '%s' -- "$part_file" 2>/dev/null || echo 0)"
+		if [[ "$st_size" =~ ^[0-9]+$ ]]; then
+			existing_part_bytes="$st_size"
+		fi
+	fi
 
 	local probe_dir="$models_dir"
 	local parent_dir
@@ -371,18 +441,20 @@ check_disk_space() {
 		exit "$EXIT_INSUFFICIENT_SPACE"
 	fi
 
-	if ! python3 - "$probe_dir" "$avail_bytes" "$size_bytes" "$headroom_bytes" <<'PY'
+	if ! python3 - "$probe_dir" "$avail_bytes" "$size_bytes" "$headroom_bytes" "$existing_part_bytes" <<'PY'
 import sys
 
 probe_dir = sys.argv[1]
 avail = int(sys.argv[2])
 size = int(sys.argv[3])
 headroom = int(sys.argv[4])
-required = size + headroom
+existing_part = int(sys.argv[5])
+credit = existing_part if 0 < existing_part < size else 0
+required = (size - credit) + headroom
 
 if avail <= required:
 	print(
-		f"ERROR: Insufficient free disk space on '{probe_dir}': {avail} bytes available, > {required} bytes required (model={size}, headroom={headroom}).",
+		f"ERROR: Insufficient free disk space on '{probe_dir}': {avail} bytes available, > {required} bytes required (model={size}, partial_credit={credit}, headroom={headroom}).",
 		file=sys.stderr,
 	)
 	sys.exit(1)
@@ -433,13 +505,20 @@ download_to_part() {
 	elif [[ -f "$part_file" ]]; then
 		local existing_size
 		existing_size="$(stat -c '%s' -- "$part_file" 2>/dev/null || echo -1)"
-		if [[ "$existing_size" == "$expected_size" ]]; then
-			if verify_part_file "$part_file" "$expected_size" "$expected_sha" 2>/dev/null; then
+		if [[ ! "$existing_size" =~ ^[0-9]+$ ]]; then
+			rm -f -- "$part_file"
+			err "Failed to stat staging file '${part_file}'."
+			exit "$EXIT_INVALID_OR_INTEGRITY"
+		elif [[ "$existing_size" == "$expected_size" ]]; then
+			if verify_part_file "$part_file" "$expected_size" "$expected_sha"; then
 				return 0
 			fi
 			rm -f -- "$part_file"
-		elif [[ ! "$existing_size" =~ ^[0-9]+$ ]] || (( existing_size >= expected_size )); then
+			exit "$EXIT_INVALID_OR_INTEGRITY"
+		elif (( existing_size > expected_size )); then
 			rm -f -- "$part_file"
+			err "Staging file '${part_file}' exceeds expected size (${existing_size} > ${expected_size})."
+			exit "$EXIT_INVALID_OR_INTEGRITY"
 		elif [[ "$url_mode" == "file" ]]; then
 			rm -f -- "$part_file"
 		fi
@@ -447,7 +526,13 @@ download_to_part() {
 
 	if [[ "$url_mode" == "https" ]]; then
 		if ! curl --fail --location --proto '=https' --tlsv1.2 --retry 5 -C - -o "$part_file" "$download_url"; then
-			rm -f -- "$part_file"
+			if [[ -f "$part_file" && ! -L "$part_file" ]]; then
+				local post_size
+				post_size="$(stat -c '%s' -- "$part_file" 2>/dev/null || echo -1)"
+				if [[ ! "$post_size" =~ ^[0-9]+$ ]] || (( post_size == 0 || post_size >= expected_size )); then
+					rm -f -- "$part_file"
+				fi
+			fi
 			err "Failed to download model '${model_id}' from '${download_url}'."
 			exit "$EXIT_INVALID_OR_INTEGRITY"
 		fi
@@ -535,7 +620,7 @@ main() {
 	fi
 
 	local cmd
-	for cmd in python3 curl sha256sum df stat awk readlink ln mv rm mkdir chmod chown getent; do
+	for cmd in python3 curl sha256sum df stat awk readlink ln mv rm mkdir chmod chown getent mktemp id dirname; do
 		require_cmd "$cmd"
 	done
 
@@ -553,7 +638,7 @@ main() {
 
 	local -a fields
 	mapfile -t fields <<< "$manifest_output"
-	if [[ "${#fields[@]}" -ne 8 ]]; then
+	if [[ "${#fields[@]}" -ne 9 ]]; then
 		err "Internal error parsing manifest fields."
 		exit "$EXIT_INVALID_OR_INTEGRITY"
 	fi
@@ -566,6 +651,12 @@ main() {
 	local url_mode="${fields[5]}"
 	local download_url="${fields[6]}"
 	local tmp_confined="${fields[7]}"
+	local model_role="${fields[8]}"
+
+	if [[ -n "$activate_role" && "$activate_role" != "$model_role" ]]; then
+		err "Cannot activate role '${activate_role}' for model '${model_id}' declared with role '${model_role}'."
+		exit "$EXIT_INVALID_OR_INTEGRITY"
+	fi
 
 	local is_root=0
 	if [[ "$(id -u)" -eq 0 ]]; then
@@ -583,11 +674,16 @@ main() {
 		exit "$EXIT_INVALID_OR_INTEGRITY"
 	fi
 
-	if check_existing_model "$models_dir" "$model_id" "$filename" "$size_bytes" "$sha256" "$verify_full" "$activate_role" "$is_root"; then
+	local part_file="${models_dir}/${filename}.part"
+	local final_file="${models_dir}/${filename}"
+	local sidecar_file="${models_dir}/.${filename}.sha256"
+
+	if [[ -e "$final_file" || -L "$final_file" ]]; then
+		verify_existing_model "$models_dir" "$model_id" "$filename" "$size_bytes" "$sha256" "$verify_full" "$activate_role" "$is_root"
 		exit "$EXIT_OK"
 	fi
 
-	check_disk_space "$models_dir" "$size_bytes" "$headroom_bytes"
+	check_disk_space "$models_dir" "$size_bytes" "$headroom_bytes" "$part_file" "$url_mode"
 
 	if ! mkdir -p -- "$models_dir"; then
 		err "Failed to create models directory '${models_dir}'."
@@ -601,10 +697,6 @@ main() {
 			chown root:root -- "$models_dir"
 		fi
 	fi
-
-	local part_file="${models_dir}/${filename}.part"
-	local final_file="${models_dir}/${filename}"
-	local sidecar_file="${models_dir}/.${filename}.sha256"
 
 	download_to_part "$model_id" "$part_file" "$size_bytes" "$sha256" "$url_mode" "$download_url"
 

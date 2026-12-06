@@ -29,6 +29,13 @@ function Invoke-Wsl {
         $lines = @(& $WslExe @WslArgs 2>&1 | ForEach-Object { "$_" })
         $code = $LASTEXITCODE
     }
+    catch {
+        return [PSCustomObject]@{
+            ExitCode = 14
+            Output   = $_.Exception.Message
+            NotFound = $true
+        }
+    }
     finally {
         $ErrorActionPreference = $previous
     }
@@ -36,6 +43,7 @@ function Invoke-Wsl {
     return [PSCustomObject]@{
         ExitCode = [int]$code
         Output   = ($lines -join "`n")
+        NotFound = $false
     }
 }
 
@@ -95,6 +103,9 @@ try {
     $start = Invoke-Wsl -WslArgs @('-d', 'Ubuntu', '-u', 'root', '--', 'systemctl', 'start', $Unit)
     if ($start.ExitCode -ne 0) {
         [Console]::Error.WriteLine("ERROR: systemctl start exited $($start.ExitCode): $($start.Output)")
+        if ($start.NotFound) {
+            exit 14
+        }
         exit (Get-FailureCode)
     }
 
@@ -115,11 +126,16 @@ try {
             if ($journal.Output) {
                 [Console]::Error.WriteLine($journal.Output)
             }
+            $null = Invoke-Wsl -WslArgs @('-d', 'Ubuntu', '-u', 'root', '--', 'systemctl', 'stop', $Unit)
             exit 13
         }
 
         Start-Sleep -Milliseconds 500
     }
+}
+catch {
+    [Console]::Error.WriteLine("ERROR: $($_.Exception.Message)")
+    exit 1
 }
 finally {
     $client.Dispose()

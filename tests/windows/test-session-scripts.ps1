@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Offline tests for scripts/windows/{start,stop}-session.ps1 and smoke-test.ps1 (T-304, RFC 3.2/3.3).
 .DESCRIPTION
@@ -42,6 +42,7 @@ $mockLines = @(
     'echo %ALL%| findstr /i /c:"is-active" >nul && goto do_active',
     'echo %ALL%| findstr /i /c:"pgrep" >nul && goto do_pgrep',
     'echo %ALL%| findstr /i /c:"journalctl" >nul && goto do_journal',
+    'echo %ALL%| findstr /i /c:"api.key" >nul && goto do_apikey',
     'exit /b 0',
     ':do_start',
     'del "%MOCK_DIR%\stopped" >nul 2>&1',
@@ -51,19 +52,24 @@ $mockLines = @(
     'if exist "%MOCK_DIR%\show.txt" type "%MOCK_DIR%\show.txt"',
     'exit /b 0',
     ':do_stop',
-    'echo.>"%MOCK_DIR%\stopped"',
+    'if exist "%MOCK_DIR%\stop.fail" (echo Failed to stop unit: Access denied 1>&2 & exit /b 1)',
+    'if not exist "%MOCK_DIR%\never-stop" echo.>"%MOCK_DIR%\stopped"',
     'exit /b 0',
     ':do_active',
     'if exist "%MOCK_DIR%\stopped" (echo inactive& exit /b 3)',
     'echo active',
     'exit /b 0',
     ':do_pgrep',
+    'echo %ALL%>"%MOCK_DIR%\last-pgrep.txt"',
     'if exist "%MOCK_DIR%\stopped" exit /b 1',
     'if exist "%MOCK_DIR%\no-process" exit /b 1',
     'echo 4242',
     'exit /b 0',
     ':do_journal',
     'echo mock journal line',
+    'exit /b 0',
+    ':do_apikey',
+    'echo 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
     'exit /b 0'
 )
 [IO.File]::WriteAllText($MockWsl, ($mockLines -join "`r`n") + "`r`n", [Text.Encoding]::ASCII)
@@ -127,10 +133,46 @@ $serverScript = {
             $ctx = $h.EndGetContext($ar)
             $ar = $null
             $Shared.Hits++
-            $ok = ($Shared.Mode -eq 'always200') -or ($Shared.Mode -eq 'flip' -and $Shared.Hits -gt $Shared.Flip)
-            if ($ctx.Request.Url.AbsolutePath -ne '/health') { $ctx.Response.StatusCode = 404 }
-            elseif ($ok) { $ctx.Response.StatusCode = 200; $b = [Text.Encoding]::UTF8.GetBytes('{"status":"ok"}'); $ctx.Response.OutputStream.Write($b, 0, $b.Length) }
-            else { $ctx.Response.StatusCode = 503; $b = [Text.Encoding]::UTF8.GetBytes('{"error":{"message":"Loading model","code":503}}'); $ctx.Response.OutputStream.Write($b, 0, $b.Length) }
+            $path = $ctx.Request.Url.AbsolutePath
+            $auth = $ctx.Request.Headers['Authorization']
+            $validAuth = ($auth -eq 'Bearer 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef')
+            if ($path -eq '/health') {
+                $ok = ($Shared.Mode -eq 'always200') -or ($Shared.Mode -eq 'flip' -and $Shared.Hits -gt $Shared.Flip)
+                if ($ok) { $ctx.Response.StatusCode = 200; $b = [Text.Encoding]::UTF8.GetBytes('{"status":"ok"}'); $ctx.Response.OutputStream.Write($b, 0, $b.Length) }
+                else { $ctx.Response.StatusCode = 503; $b = [Text.Encoding]::UTF8.GetBytes('{"error":{"message":"Loading model","code":503}}'); $ctx.Response.OutputStream.Write($b, 0, $b.Length) }
+            }
+            elseif ($path -eq '/v1/models') {
+                if (-not $validAuth) { $ctx.Response.StatusCode = 401; $b = [Text.Encoding]::UTF8.GetBytes('{"error":"unauthorized"}') }
+                else { $ctx.Response.StatusCode = 200; $b = [Text.Encoding]::UTF8.GetBytes('{"data":[{"id":"local-coder-agent"}]}') }
+                $ctx.Response.OutputStream.Write($b, 0, $b.Length)
+            }
+            elseif ($path -eq '/v1/chat/completions') {
+                if (-not $validAuth) { $ctx.Response.StatusCode = 401; $b = [Text.Encoding]::UTF8.GetBytes('{"error":"unauthorized"}'); $ctx.Response.OutputStream.Write($b, 0, $b.Length) }
+                elseif ($Shared.Mode -eq 'smoke-missing-message') { $ctx.Response.StatusCode = 200; $b = [Text.Encoding]::UTF8.GetBytes('{"choices":[{}]}'); $ctx.Response.OutputStream.Write($b, 0, $b.Length) }
+                else {
+                    $reqReader = New-Object IO.StreamReader ($ctx.Request.InputStream, [Text.Encoding]::UTF8)
+                    $reqBody = $reqReader.ReadToEnd()
+                    $reqReader.Dispose()
+                    if ($reqBody -match '"stream"\s*:\s*true') {
+                        $ctx.Response.StatusCode = 200
+                        $ctx.Response.ContentType = 'text/event-stream'
+                        $sse = "data: {`"id`":1}`n`ndata: {`"id`":2}`n`ndata: {`"id`":3}`n`ndata: {`"id`":4}`n`ndata: {`"id`":5}`n`n"
+                        $b = [Text.Encoding]::UTF8.GetBytes($sse)
+                        try { $ctx.Response.OutputStream.Write($b, 0, $b.Length); $ctx.Response.OutputStream.Flush() } catch { }
+                    }
+                    else {
+                        $ctx.Response.StatusCode = 200
+                        $b = [Text.Encoding]::UTF8.GetBytes('{"choices":[{"message":{"role":"assistant","content":"hi"}}]}')
+                        $ctx.Response.OutputStream.Write($b, 0, $b.Length)
+                    }
+                }
+            }
+            elseif ($path -eq '/slots') {
+                if (-not $validAuth) { $ctx.Response.StatusCode = 401; $b = [Text.Encoding]::UTF8.GetBytes('{"error":"unauthorized"}') }
+                else { $ctx.Response.StatusCode = 200; $b = [Text.Encoding]::UTF8.GetBytes('[{"id":0,"is_processing":false}]') }
+                $ctx.Response.OutputStream.Write($b, 0, $b.Length)
+            }
+            else { $ctx.Response.StatusCode = 404 }
             $ctx.Response.Close()
         }
     }
@@ -170,6 +212,10 @@ try {
         $r = Invoke-Child $StartPs1 $startArgs
         Assert-True '/health 503 forever -> exit 13' ($r.Code -eq 13) "got $($r.Code): $($r.Out)"
         Assert-True 'timeout run actually polled /health' ($Shared.Hits -ge 1) "hits=$($Shared.Hits)"
+        Assert-True 'timeout stops runaway unit before exit 13' (Test-Path -LiteralPath (Join-Path $MockDir 'stopped')) "stopped marker missing"
+
+        $rMissing = Invoke-Child $StartPs1 @('-Role', 'agent', '-TimeoutSec', '2', '-Port', "$Port", '-WslExe', (Join-Path $Tmp 'no-such-wsl.exe'))
+        Assert-True 'missing WslExe fails cleanly without raw stack trace' ($rMissing.Code -ne 0 -and ($rMissing.Out -match 'ERROR:') -and ($rMissing.Out -notmatch 'FullyQualifiedErrorId')) "got $($rMissing.Code): $($rMissing.Out)"
 
         Set-MockStart
         $Shared.Mode = 'flip'; $Shared.Flip = 2; $Shared.Hits = 0
@@ -199,6 +245,34 @@ try {
         $r2 = Invoke-Child $StopPs1 $stopArgs
         Assert-True 'stop-session first run -> exit 0' ($r1.Code -eq 0) "got $($r1.Code): $($r1.Out)"
         Assert-True 'stop-session second run -> exit 0' ($r2.Code -eq 0) "got $($r2.Code): $($r2.Out)"
+
+        $pgrepLine = if (Test-Path -LiteralPath (Join-Path $MockDir 'last-pgrep.txt')) { Get-Content -LiteralPath (Join-Path $MockDir 'last-pgrep.txt') -Raw } else { '' }
+        Assert-True 'stop-session scopes process check to target role (not global llama-server)' ($pgrepLine -match 'agent') "pgrep args: $pgrepLine"
+
+        $stopSrc = Get-Content -LiteralPath $StopPs1 -Raw
+        Assert-True 'stop-session has no dead Stop-Process on PidFile' ($stopSrc -notmatch 'Stop-Process') "found Stop-Process in stop-session.ps1"
+
+        Set-MockStart
+        [IO.File]::WriteAllText((Join-Path $MockDir 'stop.fail'), 'x')
+        $rFail = Invoke-Child $StopPs1 $stopArgs
+        Assert-True 'stop-session fails non-zero when systemctl stop fails' ($rFail.Code -ne 0) "got $($rFail.Code): $($rFail.Out)"
+
+        Set-MockStart
+        [IO.File]::WriteAllText((Join-Path $MockDir 'never-stop'), 'x')
+        $rStuck = Invoke-Child $StopPs1 $stopArgs
+        Assert-True 'stop-session fails non-zero when unit/process never stops' ($rStuck.Code -ne 0) "got $($rStuck.Code): $($rStuck.Out)"
+
+        Write-Host '=== Group 5: smoke-test.ps1 strict-mode property guard & key scrub ==='
+        $Shared.Mode = 'smoke-missing-message'
+        $rSmoke = Invoke-Child $SmokePs1 @('-Port', "$Port", '-WslExe', $MockWsl)
+        Assert-True 'smoke-test missing choices[0].message reports FAIL c2 cleanly (no PropertyNotFoundException)' ($rSmoke.Code -eq 1 -and ($rSmoke.Out -match '\[FAIL\] c2:') -and ($rSmoke.Out -notmatch 'unexpected failure')) "got $($rSmoke.Code): $($rSmoke.Out)"
+
+        $smokeSrc = Get-Content -LiteralPath $SmokePs1 -Raw
+        Assert-True 'smoke-test clears script:Key in finally block' ($smokeSrc -match 'finally\s*\{[^}]*\$script:Key\s*=\s*\$null') "missing finally key clear"
+
+        $Shared.Mode = 'smoke-ok'
+        $rSmokeOk = Invoke-Child $SmokePs1 @('-Port', "$Port", '-WslExe', $MockWsl)
+        Assert-True 'smoke-test full offline SSE cancel + /slots array unwrapping -> exit 0' ($rSmokeOk.Code -eq 0 -and ($rSmokeOk.Out -match 'smoke-test: ALL PASS')) "got $($rSmokeOk.Code): $($rSmokeOk.Out)"
     }
 }
 finally {

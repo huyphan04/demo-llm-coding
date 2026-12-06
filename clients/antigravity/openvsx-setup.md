@@ -73,7 +73,7 @@ Cảnh báo bảo mật trước khi thao tác. Không in nội dung `/etc/local
 1. Chạy lệnh PowerShell 5.1 dưới đây để đọc khóa từ WSL2 `Ubuntu`, cắt ký tự trống cuối dòng, và chép thẳng vào clipboard Windows mà không in ra `stdout`.
 
 ```powershell
-$k = ((wsl.exe -d Ubuntu -u root -- cat /etc/local-ai/api.key | Out-String) -replace '\x00', '').Trim(); if ($LASTEXITCODE -eq 0 -and $k.Length -ge 32) { Set-Clipboard -Value $k }; Remove-Variable k
+try { $k = ((wsl.exe -d Ubuntu -u root -- cat /etc/local-ai/api.key | Out-String) -replace '\x00', '').Trim(); if ($LASTEXITCODE -eq 0 -and $k.Length -ge 32) { Set-Clipboard -Value $k } } finally { Remove-Variable -Name k -ErrorAction SilentlyContinue }
 ```
 
 2. Mở lại cài đặt của `Cline`, dán (`Ctrl+V`) khóa từ clipboard vào ô **API Key**, rồi lưu cấu hình để extension ghi khóa vào `SecretStorage` được mã hóa bởi Windows DPAPI.
@@ -89,7 +89,7 @@ Nếu bạn dùng Command Prompt hoặc muốn ghi đè bằng dòng lệnh `cmd
 cmd /c "echo off | clip"
 ```
 
-Nếu Windows đang bật tính năng lịch sử clipboard (`Win+V`), mở hộp thoại `Win+V` và xóa thủ công mục chứa khóa vừa dán.
+Tắt tính năng đồng bộ clipboard đám mây (Sync across devices) trong Windows Settings trước khi sao chép khóa. Nếu Windows đang bật lịch sử clipboard (`Win+V`), mở hộp thoại `Win+V` và xóa thủ công mục chứa khóa vừa dán.
 
 ## Áp dụng phím tắt không xung đột
 

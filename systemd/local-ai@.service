@@ -1,13 +1,15 @@
 [Unit]
 Description=Local AI Inference Service (%i)
 After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
 
 [Service]
 Type=simple
 User=local-ai
 Group=local-ai
 SupplementaryGroups=video render
-EnvironmentFile=/etc/local-ai/%i.env
+EnvironmentFile=-/etc/local-ai/%i.env
 Environment="PATH=/opt/local-ai/current:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 Environment="LD_LIBRARY_PATH=/opt/local-ai/current:/usr/lib/wsl/lib"
 ExecStartPre=/opt/local-ai/scripts/preflight.sh %i
@@ -33,15 +35,29 @@ ExecStart=/opt/local-ai/current/llama-server \
 	--no-webui
 Restart=on-failure
 RestartSec=3
-StartLimitIntervalSec=60
-StartLimitBurst=3
+RestartPreventExitStatus=10 11 12 14
 MemoryMax=12G
 OOMScoreAdjust=-200
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadOnlyPaths=/opt/local-ai /var/lib/local-ai/models /etc/local-ai
+ReadOnlyPaths=-/opt/local-ai -/var/lib/local-ai/models -/etc/local-ai
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1/32
+RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK
+DevicePolicy=closed
+DeviceAllow=/dev/dxg rw
+CapabilityBoundingSet=
+RestrictNamespaces=true
+LockPersonality=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectKernelLogs=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=multi-user.target

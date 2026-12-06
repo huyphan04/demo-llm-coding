@@ -393,6 +393,40 @@ PY
 
   run_cmd powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$ps1_win" -Apply -ConfigPath "$bad_win"
   assert_rc 12 "update-wslconfig.ps1 malformed INI (-Apply) exits 12" || true
+
+  run_cmd powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$ps1_win" -CheckOnly -BogusSwitch -ConfigPath "$cfg_win"
+  assert_rc 12 "update-wslconfig.ps1 unknown switch (-BogusSwitch) exits 12" || true
+
+  local inline_wsl inline_win
+  inline_wsl="${WIN_TMP_ROOT_WSL}/inline-comment.wslconfig"
+  inline_win="$(wslpath -w "$inline_wsl")"
+  python3 - "$inline_wsl" <<'PY'
+import sys
+from pathlib import Path
+content = (
+    "[general]\r\n"
+    "instanceIdleTimeout=-1 # keep instance alive\r\n"
+    "[wsl2]\r\n"
+    "vmIdleTimeout=-1 ; keep vm alive\r\n"
+    "localhostForwarding=true # ipv4 relay\r\n"
+)
+Path(sys.argv[1]).write_bytes(content.encode("utf-8"))
+PY
+  run_cmd powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$ps1_win" -CheckOnly -ConfigPath "$inline_win"
+  assert_rc 0 "update-wslconfig.ps1 -CheckOnly accepts inline comments on compliant rules" || true
+
+  local ro_wsl ro_win
+  ro_wsl="${WIN_TMP_ROOT_WSL}/readonly.wslconfig"
+  ro_win="$(wslpath -w "$ro_wsl")"
+  python3 - "$ro_wsl" <<'PY'
+import sys
+from pathlib import Path
+Path(sys.argv[1]).write_bytes(b"[wsl2]\r\nfirewall=false\r\n")
+PY
+  powershell.exe -NoProfile -NonInteractive -Command "Set-ItemProperty -LiteralPath '${ro_win//\'/\'\'}' -Name IsReadOnly -Value \$true"
+  run_cmd powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$ps1_win" -Apply -ConfigPath "$ro_win"
+  powershell.exe -NoProfile -NonInteractive -Command "Set-ItemProperty -LiteralPath '${ro_win//\'/\'\'}' -Name IsReadOnly -Value \$false"
+  assert_rc 14 "update-wslconfig.ps1 -Apply on read-only target unwraps UnauthorizedAccessException -> exit 14" || true
 }
 
 write_mock_systemctl() {
@@ -767,6 +801,139 @@ PY
   run_cmd env LOCAL_AI_SYSTEMCTL_BIN="$mock_systemctl" "$script" --check
   assert_rc 0 "sanitize-wsl.sh --check after snapd fallback --apply exits 0" || true
 
+  local broken_systemctl="${case3_dir}/bin/systemctl-broken"
+  cat >"$broken_systemctl" <<'EOF'
+#!/usr/bin/env bash
+printf 'System has not been booted with systemd as init system (PID 1). Can'\''t operate.\n' >&2
+exit 1
+EOF
+  chmod 0755 "$broken_systemctl"
+  run_cmd env LOCAL_AI_SYSTEMCTL_BIN="$broken_systemctl" "$script" --check
+  assert_rc 14 "sanitize-wsl.sh --check fails closed (exit 14) when systemctl errors" || true
+
+  local redact_dir="${case3_dir}/redact-edge"
+  local redact_cf="${redact_dir}/cf"
+  local redact_bak="${redact_dir}/backups"
+  mkdir -p "$redact_cf"
+  seed_unit_state "$snap_state_dir" "cloudflared.service" "active" "running" "enabled"
+  cat >"${redact_cf}/config.yml" <<'EOF'
+tunnel: edge-tunnel
+password: cloudflared
+api_secret: "sec\"with\\quotes"
+ingress:
+  - hostname: app.local.test
+    service: "http://127.0.0.1:11434?token=QUERY_SECRET_777&mode=fast"
+  - service: http_status:404
+EOF
+  run_cmd env \
+    LOCAL_AI_SYSTEMCTL_BIN="$mock_systemctl" \
+    LOCAL_AI_SNAP_BIN="$mock_snap" \
+    LOCAL_AI_BACKUP_DIR="$redact_bak" \
+    LOCAL_AI_CLOUDFLARED_CONFIG_DIRS="$redact_cf" \
+    LOCAL_AI_ALLOW_NONROOT_TMP=1 \
+    "$script" --apply
+  assert_rc 0 "sanitize-wsl.sh --apply on tricky cloudflared secrets exits 0" || true
+
+  run_cmd python3 - "${redact_bak}/wsl-services-state.json" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+raw = Path(sys.argv[1]).read_text(encoding="utf-8")
+assert "QUERY_SECRET_777" not in raw, f"URL query token leaked: {raw}"
+assert 'sec\\"with\\\\quotes' not in raw and 'sec"with\\quotes' not in raw, f"quoted secret leaked: {raw}"
+data = json.loads(raw)
+assert "cloudflared" in data and isinstance(data["cloudflared"], dict), f"top-level 'cloudflared' key corrupted: {list(data.keys())}"
+assert "cloudflared.service" in data.get("units", {}), f"unit key corrupted: {list(data.get('units', {}).keys())}"
+PY
+  if [[ "$LAST_RC" -eq 0 ]]; then
+    pass "sanitize-wsl.sh redacted query/escaped secrets without corrupting JSON keys"
+  else
+    fail "sanitize-wsl.sh tricky secret redaction" "$LAST_ERR"
+  fi
+
+  local snap_static_dir="${case3_dir}/snap-static"
+  local snap_static_state="${snap_static_dir}/state"
+  local snap_static_log="${snap_static_dir}/systemctl.log"
+  local snap_static_snap_log="${snap_static_dir}/snap.log"
+  local snap_static_bak="${snap_static_dir}/backups"
+  local mock_systemctl_strict="${case3_dir}/bin/systemctl-strict"
+  local mock_snap_static="${case3_dir}/bin/snap-static"
+  mkdir -p "$snap_static_state"
+  : >"$snap_static_log"
+  : >"$snap_static_snap_log"
+
+  cat >"$mock_snap_static" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >> "${MOCK_SNAP_CALL_LOG:?}"
+if [[ "${1:-}" == "stop" && "${2:-}" == "--disable" && -n "${3:-}" ]]; then
+  unit="snap.${3}.service"
+  printf 'inactive' > "${MOCK_SYSTEMCTL_STATE_DIR}/${unit}.active"
+  printf 'dead' > "${MOCK_SYSTEMCTL_STATE_DIR}/${unit}.sub"
+  printf 'enabled' > "${MOCK_SYSTEMCTL_STATE_DIR}/${unit}.enabled"
+  exit 0
+fi
+exit 1
+EOF
+  cp -- "$mock_systemctl" "$mock_systemctl_strict"
+  python3 - "$mock_systemctl_strict" <<'PY'
+import sys
+from pathlib import Path
+p = Path(sys.argv[1])
+t = p.read_text(encoding="utf-8")
+old = '  disable)\n    unit="${1:?}"\n    printf \'disable %s\\n\' "$unit" >>"$call_log"\n    write_state "$unit" enabled disabled\n    exit 0\n    ;;'
+new = '''  disable)
+    unit="${1:?}"
+    printf 'disable %s\\n' "$unit" >>"$call_log"
+    if [[ "$unit" == "snap.ollama.listener.service" ]]; then
+      printf 'Failed to disable unit: Unit snap.ollama.listener.service is snap-managed\\n' >&2
+      exit 1
+    fi
+    write_state "$unit" enabled disabled
+    exit 0
+    ;;'''
+assert old in t, "disable block not found"
+p.write_text(t.replace(old, new, 1), encoding="utf-8")
+PY
+  chmod 0755 "$mock_snap_static" "$mock_systemctl_strict"
+
+  MOCK_SYSTEMCTL_STATE_DIR="$snap_static_state"
+  MOCK_SYSTEMCTL_CALL_LOG="$snap_static_log"
+  MOCK_SNAP_CALL_LOG="$snap_static_snap_log"
+  seed_unit_state "$snap_static_state" "snap.ollama.listener.service" "active" "running" "enabled" "/etc/systemd/system/snap.ollama.listener.service"
+  seed_unit_state "$snap_static_state" "cloudflared.service" "inactive" "dead" "disabled"
+  seed_unit_state "$snap_static_state" "ssh.socket" "inactive" "dead" "disabled"
+  seed_unit_state "$snap_static_state" "ssh.service" "inactive" "dead" "disabled"
+  seed_unit_state "$snap_static_state" "postgresql@18-main" "active" "running" "enabled"
+  seed_unit_state "$snap_static_state" "redis-server" "active" "running" "enabled"
+
+  run_cmd env \
+    LOCAL_AI_SYSTEMCTL_BIN="$mock_systemctl_strict" \
+    LOCAL_AI_SNAP_BIN="$mock_snap_static" \
+    LOCAL_AI_BACKUP_DIR="$snap_static_bak" \
+    LOCAL_AI_CLOUDFLARED_CONFIG_DIRS="$cf_dir" \
+    LOCAL_AI_ALLOW_NONROOT_TMP=1 \
+    "$script" --apply
+  assert_rc 0 "sanitize-wsl.sh --apply tolerates systemctl disable error after snap stop --disable succeeds" || true
+
+  seed_unit_state "$snap_static_state" "snap.ollama.listener.service" "inactive" "dead" "static" "/etc/systemd/system/snap.ollama.listener.service"
+  : >"$snap_static_log"
+  : >"$snap_static_snap_log"
+  run_cmd env \
+    LOCAL_AI_SYSTEMCTL_BIN="$mock_systemctl_strict" \
+    LOCAL_AI_SNAP_BIN="$mock_snap_static" \
+    LOCAL_AI_BACKUP_DIR="$snap_static_bak" \
+    LOCAL_AI_CLOUDFLARED_CONFIG_DIRS="$cf_dir" \
+    LOCAL_AI_ALLOW_NONROOT_TMP=1 \
+    "$script" --apply
+  assert_rc 0 "sanitize-wsl.sh second --apply on static /etc/systemd/system snap unit exits 0" || true
+  if [[ ! -s "$snap_static_log" && ! -s "$snap_static_snap_log" ]]; then
+    pass "sanitize-wsl.sh static snap unit skipped redundant mask and snap stop calls"
+  else
+    fail "sanitize-wsl.sh static snap unit idempotency" "systemctl='$(cat -- "$snap_static_log")' snap='$(cat -- "$snap_static_snap_log")'"
+  fi
+
   unset MOCK_SYSTEMCTL_STATE_DIR MOCK_SYSTEMCTL_CALL_LOG MOCK_SNAP_CALL_LOG
 }
 
@@ -1002,6 +1169,77 @@ EOF
     pass "install-runtime.sh second run preserved existing .verified.sha256 without reinstalling"
   else
     fail "install-runtime.sh second run inode check" "inode changed ${marker_inode_before} -> ${marker_inode_after}"
+  fi
+
+  local manifest_bom="${case4_dir}/manifest-bom.json"
+  python3 - "$manifest_valid" "$manifest_bom" <<'PY'
+import sys
+from pathlib import Path
+Path(sys.argv[2]).write_bytes(b"\xef\xbb\xbf" + Path(sys.argv[1]).read_bytes())
+PY
+  run_cmd env LOCAL_AI_ALLOW_FILE_URL=1 LOCAL_AI_ALLOW_NONROOT_TMP=1 "$script" --manifest "$manifest_bom"
+  assert_rc 12 "install-runtime.sh rejects manifest with UTF-8 BOM (exit 12)" || true
+
+  local outside_tmp="/var/tmp/local-ai-escape-$$"
+  local escape_link="${case4_dir}/escape-out"
+  ln -s -- "$outside_tmp" "$escape_link"
+  local manifest_escape="${case4_dir}/manifest-escape.json"
+  write_mock_runtime_manifest "$manifest_escape" "b12864" "${escape_link}/releases/b12864" "${escape_link}/current" "$rt_tar" "$cu_tar" 0 0
+  if [[ "$(id -u)" -ne 0 ]]; then
+    run_cmd env LOCAL_AI_ALLOW_FILE_URL=1 LOCAL_AI_ALLOW_NONROOT_TMP=1 "$script" --manifest "$manifest_escape"
+    assert_rc 14 "install-runtime.sh rejects /tmp symlink escape outside /tmp (exit 14)" || true
+  else
+    chmod 0755 "$WSL_TMP_ROOT" "$case4_dir" "${case4_dir}/dist"
+    chmod 0644 "$manifest_escape" "$rt_tar" "$cu_tar"
+    run_cmd su -s /bin/bash nobody -c "LOCAL_AI_ALLOW_FILE_URL=1 LOCAL_AI_ALLOW_NONROOT_TMP=1 '${script}' --manifest '${manifest_escape}'"
+    assert_rc 14 "install-runtime.sh rejects /tmp symlink escape outside /tmp as non-root (exit 14)" || true
+  fi
+  rm -f -- "$escape_link"
+
+  local dirlink_root="${case4_dir}/opt-dirlink"
+  local dirlink_install="${dirlink_root}/releases/b12864"
+  local dirlink_cur="${dirlink_root}/current"
+  local manifest_dirlink="${case4_dir}/manifest-dirlink.json"
+  mkdir -p "$dirlink_cur"
+  write_mock_runtime_manifest "$manifest_dirlink" "b12864" "$dirlink_install" "$dirlink_cur" "$rt_tar" "$cu_tar" 0 0
+  run_cmd env \
+    LOCAL_AI_ALLOW_FILE_URL=1 \
+    LOCAL_AI_ALLOW_NONROOT_TMP=1 \
+    LOCAL_AI_MIN_FREE_MIB=1 \
+    LOCAL_AI_LDD_BIN="$ldd_ok" \
+    "$script" --manifest "$manifest_dirlink"
+  assert_rc 12 "install-runtime.sh refuses non-symlink directory at current_symlink (exit 12)" || true
+  if [[ ! -e "${dirlink_cur}/b12864" ]]; then
+    pass "install-runtime.sh did not create nested symlink inside directory current_symlink"
+  else
+    fail "install-runtime.sh nested symlink bug" "created ${dirlink_cur}/b12864"
+  fi
+
+  local prestaged_root="${case4_dir}/opt-prestaged"
+  local prestaged_install="${prestaged_root}/releases/b12864-pre"
+  local prestaged_cur="${prestaged_root}/current"
+  local prestaged_tmp="${prestaged_root}/releases/.tmp-b12864-pre"
+  local manifest_prestaged="${case4_dir}/manifest-prestaged.json"
+  mkdir -p "$prestaged_tmp"
+  python3 - "$rt_tar" "${prestaged_tmp}/$(basename -- "$rt_tar")" <<'PY'
+import sys
+from pathlib import Path
+raw = bytearray(Path(sys.argv[1]).read_bytes())
+raw[0] ^= 0xFF
+Path(sys.argv[2]).write_bytes(bytes(raw))
+PY
+  write_mock_runtime_manifest "$manifest_prestaged" "b12864-pre" "$prestaged_install" "$prestaged_cur" "$rt_tar" "$cu_tar" 0 0
+  run_cmd env \
+    LOCAL_AI_ALLOW_FILE_URL=1 \
+    LOCAL_AI_ALLOW_NONROOT_TMP=1 \
+    LOCAL_AI_MIN_FREE_MIB=1 \
+    LOCAL_AI_LDD_BIN="$ldd_ok" \
+    "$script" --manifest "$manifest_prestaged"
+  assert_rc 12 "install-runtime.sh pre-staged same-size corrupt archive fails immediately (exit 12)" || true
+  if [[ ! -e "$prestaged_tmp" ]]; then
+    pass "install-runtime.sh cleaned up .tmp-b12864-pre on pre-staged corrupt archive"
+  else
+    fail "install-runtime.sh pre-staged .tmp cleanup" "${prestaged_tmp} still exists"
   fi
 }
 

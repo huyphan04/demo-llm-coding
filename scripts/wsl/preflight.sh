@@ -2,6 +2,7 @@
 # Fail-closed ExecStartPre gate for llama-server. Usage: preflight.sh <agent|fim>
 # Exit: 0 ok | 10 GPU/VRAM | 11 network/conflicting service | 12 schema | 14 file/env missing
 set -euo pipefail
+export LC_ALL=C
 umask 022
 
 readonly EXIT_GPU=10
@@ -11,6 +12,8 @@ readonly EXIT_FILE=14
 
 config_dir="${LOCAL_AI_CONFIG_DIR:-/etc/local-ai}"
 models_dir="${LOCAL_AI_MODELS_DIR:-/var/lib/local-ai/models}"
+[[ "$config_dir" != "/" ]] && config_dir="${config_dir%/}"
+[[ "$models_dir" != "/" ]] && models_dir="${models_dir%/}"
 nvidia_smi="${LOCAL_AI_NVIDIA_SMI:-/usr/lib/wsl/lib/nvidia-smi}"
 dxg_path="${LOCAL_AI_DXG_PATH:-/dev/dxg}"
 
@@ -35,11 +38,14 @@ if [[ ! -f "$env_file" || ! -r "$env_file" ]]; then
 fi
 
 # --- 14(env) done; 12: strict parse, never source ---
-env_content="$(cat -- "$env_file"; printf x)"
-env_content="${env_content%x}"
-if [[ "$env_content" == *$'\r'* ]]; then
+if LC_ALL=C grep -q $'\r' -- "$env_file"; then
 	die "$EXIT_SCHEMA" "${env_file}: contains CR byte"
 fi
+if [[ "$(wc -c < "$env_file")" -ne "$(tr -d '\0' < "$env_file" | wc -c)" ]]; then
+	die "$EXIT_SCHEMA" "${env_file}: contains NUL byte"
+fi
+env_content="$(cat -- "$env_file" && printf x)"
+env_content="${env_content%x}"
 
 declare -A cfg=()
 readonly -a required_keys=(
@@ -145,7 +151,7 @@ while read -r _ _ _ local_addr _; do
 		die "$EXIT_NET" "LOCAL_AI_PORT: ${port} already in LISTEN"
 	fi
 done <<<"$ss_out"
-for unit in cloudflared.service snap.ollama.listener.service; do
+for unit in cloudflared.service snap.ollama.listener.service ssh.socket ssh.service; do
 	if systemctl is-active --quiet "$unit" 2>/dev/null; then
 		die "$EXIT_NET" "${unit}: active, must be stopped"
 	fi
@@ -158,12 +164,15 @@ fi
 if [[ ! -f "$key_file" || ! -r "$key_file" ]]; then
 	die "$EXIT_FILE" "LOCAL_AI_API_KEY_FILE: file missing or unreadable"
 fi
-key_len="$(
+if LC_ALL=C grep -q $'\r' -- "$key_file" 2>/dev/null ||
+   [[ "$(wc -c < "$key_file" 2>/dev/null || echo -1)" -ne "$(tr -d '\0' < "$key_file" 2>/dev/null | wc -c)" ]]; then
+	die "$EXIT_FILE" "LOCAL_AI_API_KEY_FILE: invalid control or NUL byte"
+fi
+if ! (
 	key_val="$(cat -- "$key_file" 2>/dev/null)" || exit 1
-	printf '%s' "${#key_val}"
-)" || die "$EXIT_FILE" "LOCAL_AI_API_KEY_FILE: read failed"
-if ((key_len < 32)); then
-	die "$EXIT_FILE" "LOCAL_AI_API_KEY_FILE: shorter than 32 characters"
+	[[ "$key_val" != *$'\n'* && "$key_val" != \#* && "$key_val" =~ ^[!-~]{32,}$ ]]
+); then
+	die "$EXIT_FILE" "LOCAL_AI_API_KEY_FILE: must be a single printable non-comment token of >= 32 characters"
 fi
 
 # --- 10: GPU ---

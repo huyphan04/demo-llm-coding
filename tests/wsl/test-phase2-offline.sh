@@ -560,6 +560,160 @@ PY
 		"$script" --manifest "$man_valid" --model-id "mock-model" --verify-full
 	assert_rc 0 "fetch-model.sh --verify-full on valid file exits 0" || true
 	assert_contains "$LAST_OUT" "(sha256sum)" "fetch-model.sh --verify-full reports full sha256sum verification" || true
+
+	local hf_restore="${case3_dir}/hf-mirror-2"
+	local source_gguf2="${hf_restore}/${hf_repo}/resolve/${hf_rev}/${download_path}"
+	mkdir -p "$(dirname -- "$source_gguf2")"
+	cp -- "$final_gguf" "$source_gguf2"
+	local hf_url2="file://${hf_restore}"
+
+	local models_badpart="${case3_dir}/models-badpart"
+	mkdir -p "$models_badpart"
+	python3 - "$final_gguf" "${models_badpart}/${filename}.part" <<'PY'
+import sys
+from pathlib import Path
+raw = bytearray(Path(sys.argv[1]).read_bytes())
+raw[0] ^= 0xFF
+Path(sys.argv[2]).write_bytes(bytes(raw))
+PY
+	run_cmd env \
+		LOCAL_AI_HF_BASE_URL="$hf_url2" \
+		LOCAL_AI_MODELS_DIR="$models_badpart" \
+		LOCAL_AI_ALLOW_NONROOT_TMP=1 \
+		LOCAL_AI_DISK_HEADROOM_BYTES=1048576 \
+		"$script" --manifest "$man_valid" --model-id "mock-model"
+	assert_rc 12 "fetch-model.sh pre-existing same-size corrupt .part exits 12 instead of re-downloading" || true
+	assert_no_model_artifacts "$models_badpart" "fetch-model.sh deleted corrupt pre-existing .part" || true
+
+	local models_relsym="${case3_dir}/models-relsym"
+	mkdir -p "$models_relsym"
+	cp -- "$final_gguf" "${models_relsym}/${filename}"
+	cp -- "$sidecar_file" "${models_relsym}/.${filename}.sha256"
+	local rel_link="${models_relsym}/active-agent.gguf"
+	ln -s -- "$filename" "$rel_link"
+	local link_inode_before link_inode_after
+	link_inode_before="$(stat -c '%i' -- "$rel_link")"
+	run_cmd env \
+		LOCAL_AI_HF_BASE_URL="$hf_url2" \
+		LOCAL_AI_MODELS_DIR="$models_relsym" \
+		LOCAL_AI_ALLOW_NONROOT_TMP=1 \
+		LOCAL_AI_DISK_HEADROOM_BYTES=1048576 \
+		"$script" --manifest "$man_valid" --model-id "mock-model" --verify-full --activate-role agent
+	assert_rc 0 "fetch-model.sh with relative active-agent.gguf symlink exits 0" || true
+	link_inode_after="$(stat -c '%i' -- "$rel_link")"
+	if [[ "$link_inode_before" == "$link_inode_after" ]]; then
+		pass "fetch-model.sh preserved symlink inode when relative target already resolves to final_file"
+	else
+		fail "fetch-model.sh symlink idempotency" "symlink recreated (${link_inode_before} -> ${link_inode_after})"
+	fi
+
+	printf 'stale-part' > "${models_valid}/${filename}.part"
+	run_cmd env \
+		LOCAL_AI_HF_BASE_URL="$hf_url2" \
+		LOCAL_AI_MODELS_DIR="$models_valid" \
+		LOCAL_AI_ALLOW_NONROOT_TMP=1 \
+		LOCAL_AI_DISK_HEADROOM_BYTES=1048576 \
+		"$script" --manifest "$man_valid" --model-id "mock-model"
+	assert_rc 0 "fetch-model.sh on verified model with stale .part exits 0" || true
+	if [[ ! -e "${models_valid}/${filename}.part" ]]; then
+		pass "fetch-model.sh cleaned up leftover .part when final GGUF is already verified"
+	else
+		fail "fetch-model.sh stale .part cleanup" "${models_valid}/${filename}.part still exists"
+	fi
+
+	local models_reglink="${case3_dir}/models-reglink"
+	mkdir -p "$models_reglink"
+	cp -- "$final_gguf" "${models_reglink}/${filename}"
+	run_cmd env \
+		LOCAL_AI_HF_BASE_URL="$hf_url2" \
+		LOCAL_AI_MODELS_DIR="$models_reglink" \
+		LOCAL_AI_ALLOW_NONROOT_TMP=1 \
+		LOCAL_AI_DISK_HEADROOM_BYTES=1048576 \
+		"$script" --manifest "$man_valid" --model-id "mock-model"
+	assert_rc 0 "fetch-model.sh seeded sidecar for reglink test" || true
+	printf 'not-a-symlink' > "${models_reglink}/active-agent.gguf"
+	run_cmd env \
+		LOCAL_AI_HF_BASE_URL="$hf_url2" \
+		LOCAL_AI_MODELS_DIR="$models_reglink" \
+		LOCAL_AI_ALLOW_NONROOT_TMP=1 \
+		LOCAL_AI_DISK_HEADROOM_BYTES=1048576 \
+		"$script" --manifest "$man_valid" --model-id "mock-model" --activate-role agent
+	assert_rc 12 "fetch-model.sh refuses to overwrite regular file at active-agent.gguf (exit 12)" || true
+
+	if [[ "$(id -u)" -ne 0 ]]; then
+		local models_ro="${case3_dir}/models-ro"
+		mkdir -p "$models_ro"
+		cp -- "$final_gguf" "${models_ro}/${filename}"
+		run_cmd env \
+			LOCAL_AI_HF_BASE_URL="$hf_url2" \
+			LOCAL_AI_MODELS_DIR="$models_ro" \
+			LOCAL_AI_ALLOW_NONROOT_TMP=1 \
+			LOCAL_AI_DISK_HEADROOM_BYTES=1048576 \
+			"$script" --manifest "$man_valid" --model-id "mock-model"
+		chmod 0555 "$models_ro"
+		run_cmd env \
+			LOCAL_AI_HF_BASE_URL="$hf_url2" \
+			LOCAL_AI_MODELS_DIR="$models_ro" \
+			LOCAL_AI_ALLOW_NONROOT_TMP=1 \
+			LOCAL_AI_DISK_HEADROOM_BYTES=1048576 \
+			"$script" --manifest "$man_valid" --model-id "mock-model" --activate-role agent
+		chmod 0755 "$models_ro"
+		if [[ "$LAST_RC" -ne 0 ]]; then
+			pass "fetch-model.sh fails closed (exit ${LAST_RC}) when symlink creation fails in read-only models_dir"
+		else
+			fail "fetch-model.sh set -e suppression bug" "exited 0 despite failing to create active-agent.gguf in 0555 dir"
+		fi
+	fi
+
+	local models_badsym="${case3_dir}/models-badsym"
+	mkdir -p "$models_badsym"
+	cp -- "$final_gguf" "${models_badsym}/${filename}"
+	mkdir -p "${models_badsym}/.${filename}.sha256"
+	run_cmd env \
+		LOCAL_AI_HF_BASE_URL="$hf_url2" \
+		LOCAL_AI_MODELS_DIR="$models_badsym" \
+		LOCAL_AI_ALLOW_NONROOT_TMP=1 \
+		LOCAL_AI_DISK_HEADROOM_BYTES=1048576 \
+		"$script" --manifest "$man_valid" --model-id "mock-model" --verify-full
+	assert_rc 12 "fetch-model.sh rejects directory at sidecar path (exit 12)" || true
+	rmdir "${models_badsym}/.${filename}.sha256" 2>/dev/null || rm -rf -- "${models_badsym}/.${filename}.sha256"
+
+	local mock_bin="${case3_dir}/mock-bin"
+	mkdir -p "$mock_bin"
+	cat >"${mock_bin}/curl" <<'EOF'
+#!/usr/bin/env bash
+exit 28
+EOF
+	cat >"${mock_bin}/df" <<'EOF'
+#!/usr/bin/env bash
+printf 'Filesystem 1-blocks Used Available Capacity Mounted on\nmockfs 100000 90000 10000 90%% /tmp\n'
+EOF
+	chmod 0755 "${mock_bin}/curl" "${mock_bin}/df"
+	local models_resume="${case3_dir}/models-resume"
+	mkdir -p "$models_resume"
+	head -c 2048 -- "$final_gguf" > "${models_resume}/${filename}.part"
+
+	run_cmd env \
+		PATH="${mock_bin}:${PATH}" \
+		LOCAL_AI_HF_BASE_URL="https://example.invalid" \
+		LOCAL_AI_MODELS_DIR="$models_resume" \
+		LOCAL_AI_ALLOW_NONROOT_TMP=1 \
+		LOCAL_AI_DISK_HEADROOM_BYTES=7000 \
+		"$script" --manifest "$man_valid" --model-id "mock-model"
+	assert_rc 12 "fetch-model.sh passed check_disk_space using partial .part credit and failed at mock curl (exit 12, not 10)" || true
+	if [[ -f "${models_resume}/${filename}.part" && "$(stat -c '%s' -- "${models_resume}/${filename}.part")" == "2048" ]]; then
+		pass "fetch-model.sh preserved 2048-byte partial .part on transient HTTPS curl failure"
+	else
+		fail "fetch-model.sh HTTPS .part preservation" ".part was deleted or altered on HTTPS curl failure"
+	fi
+
+	run_cmd env \
+		LOCAL_AI_HF_BASE_URL="$hf_url2" \
+		LOCAL_AI_MODELS_DIR="$models_valid" \
+		LOCAL_AI_ALLOW_NONROOT_TMP=1 \
+		LOCAL_AI_DISK_HEADROOM_BYTES=1048576 \
+		"$script" --manifest "$man_valid" --model-id "mock-model" --activate-role fim
+	assert_rc 12 "fetch-model.sh rejects --activate-role fim when manifest role is agent (exit 12)" || true
 }
 
 run_group4_benchmark() {

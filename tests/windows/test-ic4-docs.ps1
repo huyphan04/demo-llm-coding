@@ -179,6 +179,17 @@ foreach ($rel in $docFiles) {
     Assert-Check "$rel script names exist" ($badScripts.Count -eq 0) ("checked=$($scriptMatches.Count)" + $(if ($badScripts.Count -gt 0) { '; missing: ' + (($badScripts | Sort-Object -Unique) -join ', ') } else { '' }))
 }
 
+$readmeText = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'README.md'), [System.Text.Encoding]::UTF8)
+Assert-Check 'README.md has no hardcoded machine path (/mnt/f/huy/demo-llm-coding)' ($readmeText -notmatch '/mnt/f/huy/demo-llm-coding')
+Assert-Check 'README.md does not document legacy deploy-service.sh exit code 2' ($readmeText -notmatch 'deploy-service\.sh[^.\n]*`2`')
+
+$openvsxText = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'clients\antigravity\openvsx-setup.md'), [System.Text.Encoding]::UTF8)
+Assert-Check 'openvsx-setup.md wraps clipboard key variable cleanup in try/finally' ($openvsxText -match 'try\s*\{[^`]*Set-Clipboard[^`]*\}\s*finally\s*\{[^`]*Remove-Variable')
+Assert-Check 'openvsx-setup.md warns about clipboard cloud sync' ($openvsxText -match '(?i)(cloud clipboard|Sync across devices)')
+
+$contractText = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'clients\generic-openai\client-contract.md'), [System.Text.Encoding]::UTF8)
+Assert-Check 'client-contract.md omits point-in-time G4 latency numbers (156 ms / 146 ms)' ($contractText -notmatch '\b156 ms\b|\b146 ms\b')
+
 Write-Host "IC-4 summary: PASSED=$($script:Passed) FAILED=$($script:Failed)"
 if ($script:Failed -gt 0) { exit 1 }
 exit 0

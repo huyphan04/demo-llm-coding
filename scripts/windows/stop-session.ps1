@@ -3,14 +3,14 @@ param(
     [ValidateSet('agent', 'fim')]
     [string]$Role = 'agent',
     [string]$WslExe = 'wsl.exe',
-    [string]$NvidiaSmiExe = 'nvidia-smi.exe'
+    [string]$NvidiaSmiExe = 'nvidia-smi.exe',
+    [int]$TimeoutSec = 10
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $Unit = "local-ai@$Role.service"
-$PidFile = Join-Path $env:LOCALAPPDATA "local-ai\session-$Role.pid"
 
 function Invoke-Native {
     param([string]$Exe, [string[]]$ArgList)
@@ -47,7 +47,13 @@ function Get-VramUsedMiB {
 }
 
 function Test-LlamaServerRunning {
-    $result = Invoke-Native -Exe $WslExe -ArgList @('-d', 'Ubuntu', '-u', 'root', '--', 'pgrep', '-f', '/opt/local-ai/current/llama-server')
+    $active = Invoke-Native -Exe $WslExe -ArgList @('-d', 'Ubuntu', '-u', 'root', '--', 'systemctl', 'is-active', $Unit)
+    $state = $active.Output.Trim().ToLowerInvariant()
+    if ($state -in @('active', 'activating', 'deactivating', 'reloading')) {
+        return $true
+    }
+    $pattern = "/opt/local-ai/current/llama-server.*$Role"
+    $result = Invoke-Native -Exe $WslExe -ArgList @('-d', 'Ubuntu', '-u', 'root', '--', 'pgrep', '-f', '--', $pattern)
     return ($result.ExitCode -eq 0 -and $result.Output.Trim().Length -gt 0)
 }
 
@@ -56,25 +62,22 @@ try {
 
     $stop = Invoke-Native -Exe $WslExe -ArgList @('-d', 'Ubuntu', '-u', 'root', '--', 'systemctl', 'stop', $Unit)
     if ($stop.ExitCode -ne 0) {
-        [Console]::Error.WriteLine("WARN: systemctl stop exited $($stop.ExitCode): $($stop.Output)")
-    }
-
-    if (Test-Path -LiteralPath $PidFile -PathType Leaf) {
-        $raw = (Get-Content -LiteralPath $PidFile -TotalCount 1 -ErrorAction SilentlyContinue)
-        if ($raw -and "$raw".Trim() -match '^\d+$') {
-            Stop-Process -Id ([int]"$raw".Trim()) -Force -ErrorAction SilentlyContinue
+        $stopLower = $stop.Output.ToLowerInvariant()
+        if ($stopLower -notmatch 'not loaded|not found|does not exist') {
+            [Console]::Error.WriteLine("ERROR: systemctl stop exited $($stop.ExitCode): $($stop.Output)")
+            exit 1
         }
-        Remove-Item -LiteralPath $PidFile -Force -ErrorAction SilentlyContinue
     }
 
-    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSec)
     $stillRunning = Test-LlamaServerRunning
     while ($stillRunning -and [DateTime]::UtcNow -lt $deadline) {
         Start-Sleep -Milliseconds 500
         $stillRunning = Test-LlamaServerRunning
     }
     if ($stillRunning) {
-        [Console]::Error.WriteLine('WARN: llama-server still running after 10s.')
+        [Console]::Error.WriteLine("ERROR: $Unit llama-server still running after ${TimeoutSec}s.")
+        exit 1
     }
 
     $after = Get-VramUsedMiB

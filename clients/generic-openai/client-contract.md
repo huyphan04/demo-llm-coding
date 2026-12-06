@@ -102,7 +102,7 @@ Khi một yêu cầu gửi từ trình duyệt hoặc công cụ kiểm tra ngu�
 
 Vì dịch vụ chỉ chạy một slot (`-np 1`), mọi yêu cầu mới đều chờ nếu slot `0` đang sinh token. Khi máy khách đóng hoặc hủy kết nối TCP đang đọc luồng SSE, `wslrelay.exe` chuyển tín hiệu ngắt kết nối tới `llama-server` để dừng vòng lặp giải mã ngay lập tức và trả slot `0` về trạng thái `"is_processing": false`.
 
-Thời gian từ lúc máy khách hủy kết nối TCP tới lúc slot `0` trở về rảnh phải nhỏ hơn `500 ms`. Phép kiểm chứng tại cổng `G4` bằng [scripts/windows/smoke-test.ps1](../../scripts/windows/smoke-test.ps1) đo được `156 ms` và `146 ms`.
+Thời gian từ lúc máy khách hủy kết nối TCP tới lúc slot `0` trở về rảnh phải nhỏ hơn `500 ms` và được kiểm chứng tự động bằng [scripts/windows/smoke-test.ps1](../../scripts/windows/smoke-test.ps1).
 
 Trên Windows PowerShell 5.1 (.NET Framework 4.8), lệnh `Invoke-RestMethod` luôn đợi toàn bộ phản hồi trước khi trả kết quả, còn lớp `System.Net.Http.HttpClient` có thể bị trễ do chờ xả phần thân luồng khi gọi `Dispose`. Để cắt ngay kết nối TCP khi hủy luồng SSE trên PowerShell 5.1, sử dụng `[System.Net.HttpWebRequest]` và gọi `$req.Abort()` thông qua `CancellationTokenSource` như cách cài đặt trong [scripts/windows/smoke-test.ps1](../../scripts/windows/smoke-test.ps1).
 
