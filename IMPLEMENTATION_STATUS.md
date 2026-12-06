@@ -1,8 +1,8 @@
 # Bảng theo dõi trạng thái triển khai (Implementation Status): Local AI System
 
 **Cập nhật lần cuối.** `2026-12-06`
-**Giai đoạn hiện tại.** `08. Implementation` — **Pha `P2` (`T-201` đến `T-206`, Cột mốc `M2`) HOÀN TẤT** (DỪNG BÁO CÁO CHỜ LỆNH TRƯỚC KHI SANG `P3`)
-**Trạng thái mã nguồn & hệ thống.** Hoàn thành `17/30` Task (`56.7%`, trọn vẹn Pha `P1` và `P2`): hoàn thiện `fetch-model.sh`, `profiles/agent.env` (`LOCAL_AI_MIN_FREE_VRAM_MIB=9500`), `profiles/fim.env.example`, `benchmark.sh`, bộ kiểm thử `IC-2` (`67/67` xanh), tải và xác minh `sha256sum` hai ứng viên trên `ext4`, chốt `DR-10` tại cổng `G3` (`ROLE-QA PASS`) chọn `qwen3.5-9b-q6_k` (`tg128` 32k trung vị `32.85 tok/s`, `25/25` tool JSON hợp lệ, `0` rò `<think>`, VRAM tĩnh `7822 MiB` tổng / `7262 MiB` tiến trình, Shared GPU Delta sau nạp `+3.12 MiB`) và kích hoạt symlink `/var/lib/local-ai/models/active-agent.gguf`. Không phát sinh ACR (`0` ACR).
+**Giai đoạn hiện tại.** `08. Implementation` — **Pha `P3` (`T-301` đến `T-306`, Cột mốc `M3`) HOÀN TẤT** (DỪNG BÁO CÁO CHỜ LỆNH TRƯỚC KHI SANG `P4`)
+**Trạng thái mã nguồn & hệ thống.** Hoàn thành `23/30` Task (`76.7%`, trọn vẹn Pha `P1`, `P2` và `P3`): hoàn thiện `preflight.sh`, `systemd/local-ai@.service` (khớp nguyên văn mục 3.4 RFC), `deploy-service.sh`, `start-session.ps1` (`KeepAliveMode=disabled` theo `G1`), `stop-session.ps1`, `smoke-test.ps1`, bộ kiểm thử `IC-3` (`166/166` WSL + `19/19` Windows PS, phủ đủ mã `0, 10, 11, 12, 13, 14`), triển khai lũy đẳng `local-ai@agent.service` (`disabled` On-Demand, quyền `750/640/640/755/644`, khóa `api.key` bất biến qua 2 lần chạy) và vượt cổng `G4` (ký kép `ROLE-QA` + `ROLE-SEC`, đóng `DR-11c`): 2 chu kỳ liên tiếp `start -> smoke -> stop` đều thoát `0`, hủy SSE `156 ms` / `146 ms` (`< 500 ms`), CORS `https://evil.example` bị chặn không có `Access-Control-Allow-Origin`, tiến trình chạy user `local-ai` không lộ khóa, VRAM về mức nền lệch `-39` / `+29 MiB` (`< 100 MiB`). Không phát sinh ACR (`0` ACR).
 
 ---
 
@@ -17,7 +17,7 @@
 | `05` | Architecture RFC | `DONE` | [architecture_rfc.md](file:///C:/Users/huyquoc/.gemini/antigravity/brain/d15666ae-e530-45cc-8353-1c9e867a9f54/architecture_rfc.md) (`ADR-001` đến `ADR-007` giữ nguyên không sửa đổi). |
 | `06` | Architecture Approval (Human Gate 1) | `APPROVED` | Chủ dự án đã phê duyệt kiến trúc và cho phép chuyển sang lập kế hoạch triển khai. |
 | `07` | Implementation Planning | `APPROVED` | Chủ dự án phê duyệt bộ Kế hoạch Triển khai v1 ngày `2026-12-05`. |
-| **`08`** | **Implementation** | **`IN PROGRESS (M2 DONE)`** | Hoàn tất trọn vẹn Pha `P1` (`T-101` đến `T-111`, `M1`) và Pha `P2` (`T-201` đến `T-206`, `M2`); dừng báo cáo sau cổng `G3` chờ lệnh sang Pha `P3`. |
+| **`08`** | **Implementation** | **`IN PROGRESS (M3 DONE)`** | Hoàn tất trọn vẹn Pha `P1` (`T-101` đến `T-111`, `M1`), Pha `P2` (`T-201` đến `T-206`, `M2`) và Pha `P3` (`T-301` đến `T-306`, `M3`); dừng báo cáo sau cổng `G4` chờ lệnh sang Pha `P4`. |
 | `09` | Independent Verification | `NOT STARTED` | Tương ứng Pha `P5` (`T-501` đến `T-503`). |
 | `10` | Release Approval (Human Gate 2) | `NOT STARTED` | Mở sau khi hoàn tất `V-FINAL` của Pha `P5`. |
 | `11` | Release & Deployment | `NOT STARTED` | Đóng gói phát hành v1 chính thức sau `Human Gate 2`. |
@@ -36,9 +36,9 @@
 | `IC-2` | Cổng tích hợp ngoại tuyến Pha 2 | `P2` | `ROLE-QA` | `PASS` | `tests/wsl/test-phase2-offline.sh` (`67/67` xanh, thoát `0`, `0` byte `\r`, commit `4773abd` & bản khớp G3) |
 | `G3` | Cổng đối kháng tốc độ & gọi Tool JSON (`DR-10`) | `P2` | `ROLE-QA` | `PASS` | `.audit/g3-benchmark-report.md` (`qwen3.5-9b-q6_k` `PASS`: `32.85 tok/s` @32k, `25/25` JSON, `0` `<think>`, `active-agent.gguf` & `9500 MiB`) |
 | **`M2`** | **Cột mốc 2: Chốt Model Coding chính thức** | **`P2`** | **`ROLE-LEAD`** | **`DONE`** | Hoàn tất `T-201` đến `T-206`, `.audit/g3-benchmark-raw.json`, `active-agent.gguf -> Qwen3.5-9B-Q6_K.gguf` và `.audit/decisions.tsv` |
-| `IC-3` | Cổng tích hợp ngoại tuyến Pha 3 | `P3` | `ROLE-QA` | `PENDING` | `test-preflight-offline.sh` & `test-session-scripts.ps1` |
-| `G4` | Cổng bảo mật Loopback, Auth & Hủy SSE (`DR-11c`) | `P3` | `ROLE-QA` + `ROLE-SEC` | `PENDING` | `.audit/verification-g4.log` |
-| **`M3`** | **Cột mốc 3: Dịch vụ `systemd` & On-Demand hoàn tất** | **`P3`** | **`ROLE-LEAD`** | **`PENDING`** | Hoàn tất `T-301` đến `T-306` |
+| `IC-3` | Cổng tích hợp ngoại tuyến Pha 3 | `P3` | `ROLE-QA` | `PASS` | `tests/wsl/test-preflight-offline.sh` (`166/166` xanh) & `tests/windows/test-session-scripts.ps1` (`19/19` xanh), thoát `0`, phủ mã `0, 10, 11, 12, 13, 14` (`4a369d3`, `6ca35e1`) |
+| `G4` | Cổng bảo mật Loopback, Auth & Hủy SSE (`DR-11c`) | `P3` | `ROLE-QA` + `ROLE-SEC` | `PASS` | `.audit/verification-g4.log` (`127.0.0.1:9931`, `401`/`200`, CORS `evil.example` chặn, hủy SSE `156 ms`/`146 ms`, user `local-ai`, VRAM delta `-39`/`+29 MiB`, 2 chu kỳ xanh) |
+| **`M3`** | **Cột mốc 3: Dịch vụ `systemd` & On-Demand hoàn tất** | **`P3`** | **`ROLE-LEAD`** | **`DONE`** | Hoàn tất `T-301` đến `T-306`, `.audit/verification-g4.log` (ký kép `ROLE-QA` + `ROLE-SEC`) và `.audit/decisions.tsv` |
 | `IC-4` | Cổng tích hợp tài liệu & cấu hình Pha 4 | `P4` | `ROLE-QA` | `PENDING` | Kiểm tra JSON & liên kết tệp |
 | `G5` | Cổng tích hợp đầu cuối Antigravity IDE `v2.8.0` | `P4` | `ROLE-QA` + `ROLE-SEC` | `PENDING` | `.audit/verification-g5.log` |
 | **`M4`** | **Cột mốc 4: Tích hợp Antigravity IDE hoàn tất** | **`P4`** | **`ROLE-LEAD`** | **`PENDING`** | Hoàn tất `T-401` đến `T-404` |
@@ -68,12 +68,12 @@
 | `T-204` | `P2` | `Wave 2.3` (Seq) | `ROLE-QA` | Xây dựng và chạy bộ kiểm thử ngoại tuyến Pha 2 (`IC-2`) | `DONE` (`4773abd`, `67/67` xanh) |
 | `T-205` | `P2` | `Wave 2.4` (Seq) | `ROLE-MODEL` | Tải và xác minh `sha256sum` các model ứng viên trên `ext4` | `DONE` (`sha256sum` khớp 100%) |
 | `T-206` | `P2` | `Wave 2.5` (Seq) | `ROLE-MODEL` + `QA` | Chạy đối kháng `benchmark.sh`, nghiệm thu `G3` và chốt `DR-10` | `DONE` (`qwen3.5-9b-q6_k`, `9500 MiB`) |
-| `T-301` | `P3` | `Wave 3.1` (Par) | `ROLE-RUNTIME` | Xây dựng cổng tiền kiểm `scripts/wsl/preflight.sh` | `PLANNED` |
-| `T-302` | `P3` | `Wave 3.1` (Par) | `ROLE-INFRA` | Xây dựng `systemd/local-ai@.service` và `deploy-service.sh` | `PLANNED` |
-| `T-303` | `P3` | `Wave 3.1` (Par) | `ROLE-API` | Xây dựng `start-session.ps1` và `stop-session.ps1` | `PLANNED` |
-| `T-304` | `P3` | `Wave 3.1` (Par) | `ROLE-QA` | Xây dựng `smoke-test.ps1` và unit test ngoại tuyến Pha 3 | `PLANNED` |
-| `T-305` | `P3` | `Wave 3.2` (Seq) | `ROLE-QA` + `INFRA` | Chạy `IC-3` và triển khai thực tế `deploy-service.sh` | `PLANNED` |
-| `T-306` | `P3` | `Wave 3.3` (Seq) | `ROLE-QA` + `SEC` | Thực thi vòng đời On-Demand và nghiệm thu Cổng `G4` | `PLANNED` |
+| `T-301` | `P3` | `Wave 3.1` (Par) | `ROLE-RUNTIME` | Xây dựng cổng tiền kiểm `scripts/wsl/preflight.sh` | `DONE` (`75340ab`) |
+| `T-302` | `P3` | `Wave 3.1` (Par) | `ROLE-INFRA` | Xây dựng `systemd/local-ai@.service` và `deploy-service.sh` | `DONE` (`2d58b90`) |
+| `T-303` | `P3` | `Wave 3.1` (Par) | `ROLE-API` | Xây dựng `start-session.ps1` và `stop-session.ps1` | `DONE` (`a3246be`) |
+| `T-304` | `P3` | `Wave 3.1` (Par) | `ROLE-QA` | Xây dựng `smoke-test.ps1` và unit test ngoại tuyến Pha 3 | `DONE` (`c5e9450`, `4a369d3`, `6ca35e1`) |
+| `T-305` | `P3` | `Wave 3.2` (Seq) | `ROLE-QA` + `INFRA` | Chạy `IC-3` và triển khai thực tế `deploy-service.sh` | `DONE` (`185/185` xanh, `is-enabled=disabled`) |
+| `T-306` | `P3` | `Wave 3.3` (Seq) | `ROLE-QA` + `SEC` | Thực thi vòng đời On-Demand và nghiệm thu Cổng `G4` | `DONE` (`ROLE-QA` + `ROLE-SEC PASS`, `DR-11c` đóng) |
 | `T-401` | `P4` | `Wave 4.1` (Par) | `ROLE-AGY` | Xây dựng `openvsx-setup.md` và `keybindings.sample.json` | `PLANNED` |
 | `T-402` | `P4` | `Wave 4.1` (Par) | `ROLE-API` | Xây dựng đặc tả `generic-openai/client-contract.md` | `PLANNED` |
 | `T-403` | `P4` | `Wave 4.1` (Par) | `ROLE-LEAD` | Biên soạn tài liệu vận hành tổng thể `README.md` | `PLANNED` |
@@ -86,4 +86,4 @@
 
 ## 4. Sổ theo dõi Yêu cầu Thay đổi Kiến trúc (Architecture Change Requests)
 
-- Hiện tại: **`0` ACR đang mở** (Toàn bộ `ADR-001` đến `ADR-007` giữ nguyên 100%; tại `T-109` đã xác minh `--jinja` bật mặc định trong `llama.cpp b12864`, và tại `T-206` model thắng cuộc `qwen3.5-9b-q6_k` vượt cổng `G3` với đúng danh sách cờ mục 3.4 RFC nên không phát sinh `ACR-001`).
+- Hiện tại: **`0` ACR đang mở** (Toàn bộ `ADR-001` đến `ADR-007` giữ nguyên 100%; tại `T-109` đã xác minh `--jinja` bật mặc định trong `llama.cpp b12864`, tại `T-206` model thắng cuộc `qwen3.5-9b-q6_k` vượt cổng `G3` với đúng danh sách cờ mục 3.4 RFC, và tại `T-305`/`T-306` `local-ai@agent.service` chạy ổn định dưới sandbox 5 lớp nguyên văn mục 3.4 RFC không cần sửa chỉ thị nên không phát sinh `ACR-001`).
