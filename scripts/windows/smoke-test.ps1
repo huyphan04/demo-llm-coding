@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     End-to-end smoke test of the local-ai service from the Windows side (T-304, RFC 3.3 item 8).
 .DESCRIPTION
@@ -141,58 +141,78 @@ try {
 
     # (d) Cancel a stream after 5 data: lines and time the slot release.
     $streamBody = @{ model = $Alias; max_tokens = 512; stream = $true; messages = @(@{ role = 'user'; content = 'Count from 1 to 500, one number per line.' }) } | ConvertTo-Json -Depth 5 -Compress
-    $streamClient = New-Client -TimeoutSec 120
+    $pollClient = New-Client -TimeoutSec 5
     $cts = New-Object System.Threading.CancellationTokenSource
+    $reg = $null
+    $resp = $null
     $stream = $null
     $reader = $null
-    $resp = $null
     $seen = 0
+    $released = $false
+    $lastErr = ''
+    $sw = $null
     try {
-        $req = New-Request -Method POST -Path '/v1/chat/completions' -Bearer $script:Key -Json $streamBody
-        $resp = $streamClient.SendAsync($req, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead, $cts.Token).GetAwaiter().GetResult()
+        [System.Net.HttpWebRequest]$req = [System.Net.HttpWebRequest]::Create($script:BaseUrl + '/v1/chat/completions')
+        $req.Method = 'POST'
+        $req.ContentType = 'application/json'
+        $req.KeepAlive = $false
+        $req.Timeout = 120000
+        $req.ReadWriteTimeout = 120000
+        $req.Headers.Add('Authorization', "Bearer $($script:Key)")
+        $reg = $cts.Token.Register([Action]{ try { $req.Abort() } catch { } })
+
+        $bodyBytes = [Text.Encoding]::UTF8.GetBytes($streamBody)
+        $req.ContentLength = $bodyBytes.Length
+        $reqStream = $req.GetRequestStream()
+        try { $reqStream.Write($bodyBytes, 0, $bodyBytes.Length) }
+        finally { $reqStream.Dispose() }
+
+        $resp = [System.Net.HttpWebResponse]$req.GetResponse()
         if ([int]$resp.StatusCode -ne 200) { Stop-Smoke 1 "stream request returned HTTP $([int]$resp.StatusCode)" }
-        $stream = $resp.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
+        $stream = $resp.GetResponseStream()
         $reader = New-Object System.IO.StreamReader ($stream, [Text.Encoding]::UTF8)
         while ($seen -lt 5) {
-            $line = $reader.ReadLineAsync().GetAwaiter().GetResult()
+            $line = $reader.ReadLine()
             if ($null -eq $line) { break }
             if ($line.StartsWith('data:')) { $seen++ }
         }
         if ($seen -lt 5) { Stop-Smoke 1 "stream ended after $seen data lines" }
+
         $sw = [Diagnostics.Stopwatch]::StartNew()
         $cts.Cancel()
-        $resp.Dispose()
-        $streamClient.Dispose()
-    }
-    finally {
-        if ($reader) { try { $reader.Dispose() } catch { } }
-        if ($stream) { try { $stream.Dispose() } catch { } }
-        $cts.Dispose()
-    }
 
-    $pollClient = New-Client -TimeoutSec 5
-    $released = $false
-    $lastErr = ''
-    try {
         while ($sw.ElapsedMilliseconds -lt 5000) {
             $tick = $sw.ElapsedMilliseconds
             try {
                 $sreq = New-Request -Method GET -Path '/slots' -Bearer $script:Key
-                $sresp = $pollClient.SendAsync($sreq).GetAwaiter().GetResult()
-                $sbody = $sresp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
-                if ([int]$sresp.StatusCode -eq 200) {
-                    $slots = @($sbody | ConvertFrom-Json)
-                    $slot0 = $slots | Where-Object { $_.id -eq 0 } | Select-Object -First 1
-                    if ($null -ne $slot0 -and -not [bool]$slot0.is_processing) { $released = $true; $sw.Stop(); break }
+                try {
+                    $sresp = $pollClient.SendAsync($sreq).GetAwaiter().GetResult()
+                    try {
+                        $sbody = $sresp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+                        if ([int]$sresp.StatusCode -eq 200) {
+                            $slots = @($sbody | ConvertFrom-Json)
+                            $slot0 = $slots | Where-Object { $_.id -eq 0 } | Select-Object -First 1
+                            if ($null -ne $slot0 -and -not [bool]$slot0.is_processing) { $released = $true; $sw.Stop(); break }
+                        }
+                        else { $lastErr = "HTTP $([int]$sresp.StatusCode)" }
+                    }
+                    finally { $sresp.Dispose() }
                 }
-                else { $lastErr = "HTTP $([int]$sresp.StatusCode)" }
+                finally { $sreq.Dispose() }
             }
             catch { $lastErr = Protect-Text $_.Exception.Message }
-            $wait = 50 - ($sw.ElapsedMilliseconds - $tick)
+            $wait = 20 - ($sw.ElapsedMilliseconds - $tick)
             if ($wait -gt 0) { Start-Sleep -Milliseconds $wait }
         }
     }
-    finally { $pollClient.Dispose() }
+    finally {
+        if ($null -ne $reg) { try { $reg.Dispose() } catch { } }
+        if ($null -ne $reader) { try { $reader.Dispose() } catch { } }
+        if ($null -ne $stream) { try { $stream.Dispose() } catch { } }
+        if ($null -ne $resp) { try { $resp.Dispose() } catch { } }
+        if ($null -ne $cts) { try { $cts.Dispose() } catch { } }
+        if ($null -ne $pollClient) { try { $pollClient.Dispose() } catch { } }
+    }
 
     if (-not $released) {
         Write-Check 'd: slot 0 idle after cancel' $false "slot never became idle within 5000 ms $lastErr"
