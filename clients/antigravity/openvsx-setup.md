@@ -97,7 +97,7 @@ Antigravity IDE tích hợp sẵn gói `google-antigravity` dùng các tổ hợ
 
 | Phím mới | Lệnh Cline | Tác dụng | Phím được giải phóng |
 | :--- | :--- | :--- | :--- |
-| `Ctrl+Alt+L` | `cline.focusChatInput` | Đưa con trỏ vào khung nhập chat của Cline | `Ctrl+L` |
+| `Ctrl+Alt+L` | `claude-dev.SidebarProvider.focus` | Mở và đưa con trỏ vào khung chat của Cline | `Ctrl+L` |
 | `Ctrl+Alt+Shift+L` | `cline.plusButtonClicked` | Tạo tác vụ chat mới | `Ctrl+Shift+L` |
 | `Ctrl+Alt+Enter` | `cline.addToChat` | Gửi đoạn mã đang chọn (`editorHasSelection`) vào chat | `Alt+Enter` |
 
