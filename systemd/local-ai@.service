@@ -31,12 +31,13 @@ ExecStart=/opt/local-ai/current/llama-server \
 	--load-mode ${LOCAL_AI_LOAD_MODE} \
 	--api-key-file ${LOCAL_AI_API_KEY_FILE} \
 	--cors-origins ${LOCAL_AI_CORS_ORIGINS} \
-	--timeout 300 \
+	--timeout 1200 \
 	--no-webui
 Restart=on-failure
 RestartSec=3
 RestartPreventExitStatus=10 11 12 14
-MemoryMax=12G
+MemoryHigh=28G
+MemoryMax=32G
 OOMScoreAdjust=-200
 NoNewPrivileges=true
 PrivateTmp=true

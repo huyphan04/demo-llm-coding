@@ -47,7 +47,7 @@
 		{
 			"id": "qwen3.5-9b-q5_k_m",
 			"role": "agent",
-			"selection_state": "v1.1-co-residency-reserve",
+			"selection_state": "256k-target-primary",
 			"hf_repo": "unsloth/Qwen3.5-9B-GGUF",
 			"hf_revision": "3885219b6810",
 			"filename": "Qwen3.5-9B-Q5_K_M.gguf",
@@ -55,8 +55,22 @@
 			"size_bytes": 6577841376,
 			"sha256": "dc2a39aef291f91a9116ad214058da0d86eb648743a124bd8c333787c4b9c91c",
 			"license": "Apache-2.0",
-			"recommended_ctx": 32768,
-			"estimated_vram_mib_np1": 7490
+			"recommended_ctx": 262144,
+			"estimated_vram_mib_np1": 10400
+		},
+		{
+			"id": "qwen3.5-9b-q4_k_m",
+			"role": "agent",
+			"selection_state": "256k-target-fallback",
+			"hf_repo": "unsloth/Qwen3.5-9B-GGUF",
+			"hf_revision": "3885219b6810",
+			"filename": "Qwen3.5-9B-Q4_K_M.gguf",
+			"download_path": "Qwen3.5-9B-Q4_K_M.gguf",
+			"size_bytes": 5680522464,
+			"sha256": "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8",
+			"license": "Apache-2.0",
+			"recommended_ctx": 262144,
+			"estimated_vram_mib_np1": 9550
 		}
 	]
 }

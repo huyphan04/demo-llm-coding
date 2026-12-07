@@ -113,7 +113,7 @@ model_path="${cfg[LOCAL_AI_MODEL_PATH]}"
 if [[ "$model_path" != "${models_dir}/"* || "$model_path" == *..* ]]; then
 	die "$EXIT_SCHEMA" "LOCAL_AI_MODEL_PATH: must be under ${models_dir}/"
 fi
-ctx="$(int_in LOCAL_AI_CTX_SIZE 4096 65536)"
+ctx="$(int_in LOCAL_AI_CTX_SIZE 4096 262144)"
 if ((ctx % 256 != 0)); then
 	die "$EXIT_SCHEMA" "LOCAL_AI_CTX_SIZE: not divisible by 256"
 fi
@@ -123,12 +123,13 @@ ubatch="$(int_in LOCAL_AI_UBATCH_SIZE 1 999999999)"
 if ((ubatch > batch)); then
 	die "$EXIT_SCHEMA" "LOCAL_AI_UBATCH_SIZE: exceeds LOCAL_AI_BATCH_SIZE"
 fi
-in_set LOCAL_AI_CACHE_TYPE_K f16 q8_0 q4_0
-in_set LOCAL_AI_CACHE_TYPE_V f16 q8_0 q4_0
+readonly -a valid_kv_types=(f16 bf16 f8_e4m3 q8_0 q4_0)
+in_set LOCAL_AI_CACHE_TYPE_K "${valid_kv_types[@]}"
+in_set LOCAL_AI_CACHE_TYPE_V "${valid_kv_types[@]}"
 if [[ "${cfg[LOCAL_AI_CACHE_TYPE_K]}" != "${cfg[LOCAL_AI_CACHE_TYPE_V]}" ]]; then
 	die "$EXIT_SCHEMA" "LOCAL_AI_CACHE_TYPE_K/V: must be equal"
 fi
-int_in LOCAL_AI_CACHE_RAM_MIB 0 6144 >/dev/null
+int_in LOCAL_AI_CACHE_RAM_MIB 0 16384 >/dev/null
 in_set LOCAL_AI_LOAD_MODE auto mmap none dio
 min_vram="$(int_in LOCAL_AI_MIN_FREE_VRAM_MIB 8500 999999999)"
 key_file="${cfg[LOCAL_AI_API_KEY_FILE]}"
