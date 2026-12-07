@@ -108,7 +108,7 @@ from pathlib import Path
 repo_root = Path(sys.argv[1])
 targets = []
 for dirpath, dirnames, filenames in os.walk(repo_root):
-    dirnames[:] = [d for d in dirnames if d != ".git"]
+    dirnames[:] = [d for d in dirnames if d not in {".git", ".audit"}]
     for name in filenames:
         if name.endswith(".sh") or name.endswith(".json"):
             targets.append(Path(dirpath) / name)
