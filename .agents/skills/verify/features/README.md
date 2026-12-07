@@ -13,7 +13,7 @@ This directory is the maintained source for verifying the user-facing behavior o
 
 - Confirm single-GPU isolation BEFORE launching: this host has ONE GPU (RTX 3060 12GB). Run the pre-launch Doctor checks from [../SKILL.md](../SKILL.md) to verify ports `9931` and `19931` have no listeners on Windows or WSL2 and `pgrep -af llama-server` in WSL2 `Ubuntu` returns nothing. Never launch a second overlapping GPU session.
 - Confirm WSL2 `Ubuntu` is reachable (`wsl.exe -d Ubuntu -u root -- true`), `/etc/local-ai/agent.env` and `/etc/local-ai/api.key` (>= 32 chars) exist, `/var/lib/local-ai/models/active-agent.gguf` points to a valid GGUF (`Qwen3.5-9B-Q6_K.gguf`), and free VRAM is at least `9500` MiB.
-- Set a unique run folder `$RunId = Get-Date -Format 'yyyyMMdd-HHmmss'; $OutDir = ".audit/verify/$RunId"; New-Item -ItemType Directory -Force -Path $OutDir | Out-Null`.
+- Set a unique UTC run folder matching [../SKILL.md](../SKILL.md): `$runId = (Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmmssZ'); $runDir = ".audit/verify/$runId"; New-Item -ItemType Directory -Force -Path $runDir | Out-Null`.
 - Always use numeric IPv4 `127.0.0.1` (never `localhost`, which can resolve to IPv6 `::1` on Windows 10 WSL2 NAT).
 - Never drive a GPU service instance that was already running outside this verification run unless explicitly instructed to inspect a live session read-only.
 

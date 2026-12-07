@@ -19,7 +19,7 @@ Run all commands from the repository root in **Windows PowerShell 5.1** (chain w
 
 ## Isolate
 
-- **Single GPU hardware limit:** This host has **ONLY ONE GPU: NVIDIA GeForce RTX 3060 12GB** (`12288 MiB`). `agent` requires `LOCAL_AI_MIN_FREE_VRAM_MIB=9500` (~`8380 MiB` used at 32K ctx, `-ngl 999`, `--fit off`).
+- **Single GPU hardware limit:** This host has **ONLY ONE GPU: NVIDIA GeForce RTX 3060 12GB** (`12288 MiB`). `agent` requires `LOCAL_AI_MIN_FREE_VRAM_MIB=9500` (~`7.3 GiB` model allocation / ~`7.9 GiB` total live observed VRAM, up to `~8380 MiB` budget ceiling in `manifest/models.lock.json` at 32K ctx, `-ngl 999`, `--fit off`).
 - **NEVER run two overlapping GPU sessions.** Running two `llama-server` processes (e.g., `local-ai@agent.service` on `9931` alongside `scripts/wsl/benchmark.sh` on `19931` or future `local-ai@fim.service` on `9932`) will fail preflight (`exit 10`) or OOM.
 - **Mandatory pre-launch gate:** Before `Launch`, **Doctor (Mode A)** MUST check:
   1. Port `9931` (`local-ai@agent.service`) on Windows and WSL2.
@@ -35,6 +35,10 @@ Doctor is **strictly read-only**. Run **Mode A** before Launch; run **Mode B** a
 ### Mode A: Pre-launch Clean-Host Check (BEFORE Launch)
 
 ```powershell
+# Keep Continue in PS 5.1 so wsl.exe stderr on non-zero exit (preflight.sh / sanitize-wsl.sh)
+# does not raise a terminating NativeCommandError before printing exit codes.
+$ErrorActionPreference = 'Continue'
+
 # (a) Ports 9931 and 19931 listeners on Windows and WSL2 (must be empty)
 Get-NetTCPConnection -LocalPort 9931,19931 -State Listen -ErrorAction SilentlyContinue |
     Select-Object LocalAddress, LocalPort, State, OwningProcess
@@ -147,8 +151,8 @@ try {
     catch { if ($_.Exception.Response) { $unauth = [int]$_.Exception.Response.StatusCode } }
     Write-Output "UNAUTH_MODELS_HTTP=$unauth"
 
-    # 2. Non-stream /v1/chat/completions (send UTF-8 bytes on PS 5.1)
-    $chatBody = @{ model = 'local-coder-agent'; temperature = 0.1; max_tokens = 64; stream = $false; messages = @(@{ role = 'user'; content = 'Reply with exactly: VERIFY_OK' }) } | ConvertTo-Json -Depth 5 -Compress
+    # 2. Non-stream /v1/chat/completions (send UTF-8 bytes on PS 5.1; use >=256 max_tokens for Qwen3.5 reasoning_content budget)
+    $chatBody = @{ model = 'local-coder-agent'; temperature = 0.1; max_tokens = 256; stream = $false; messages = @(@{ role = 'user'; content = 'Reply with exactly: VERIFY_OK' }) } | ConvertTo-Json -Depth 5 -Compress
     $chatResp = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:9931/v1/chat/completions' -Headers $headers -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($chatBody))
     $chatResp | ConvertTo-Json -Depth 8
 
@@ -165,6 +169,7 @@ finally {
 }
 ```
 
+- **Qwen3.5 reasoning token budget:** `llama-server` separates `<think>` traces into `reasoning_content` (`--reasoning-format auto`). Keep `max_tokens >= 256` on chat probes so `reasoning_content` does not exhaust the budget (`finish_reason: "length"`, empty `content: ""`).
 - **PS 5.1 SSE cancel caveat:** Never test SSE cancel with `Invoke-RestMethod` (buffers entire stream) or `HttpClient.Dispose()` (delayed close); use `smoke-test.ps1` or `[System.Net.HttpWebRequest]::Abort()` (`clients/generic-openai/client-contract.md`).
 - **Benchmark harness note:** Offline `benchmark.sh --list-scenarios` / `--score-response` do not touch the GPU. Full live `benchmark.sh` launches `llama-server` on port `19931` — **NEVER run it while `local-ai@agent.service` is active**.
 
