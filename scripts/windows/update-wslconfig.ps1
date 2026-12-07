@@ -13,6 +13,9 @@ $ErrorActionPreference = 'Stop'
 $ForbiddenKeys = @('networkingMode', 'firewall')
 $RequiredRules = @(
     [PSCustomObject]@{ Section = 'general'; Key = 'instanceIdleTimeout'; Value = '-1' }
+    [PSCustomObject]@{ Section = 'wsl2';    Key = 'memory';              Value = '48GB' }
+    [PSCustomObject]@{ Section = 'wsl2';    Key = 'processors';          Value = '12' }
+    [PSCustomObject]@{ Section = 'wsl2';    Key = 'swap';                Value = '8GB' }
     [PSCustomObject]@{ Section = 'wsl2';    Key = 'vmIdleTimeout';       Value = '-1' }
     [PSCustomObject]@{ Section = 'wsl2';    Key = 'localhostForwarding'; Value = 'true' }
 )

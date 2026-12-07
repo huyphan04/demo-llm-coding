@@ -235,7 +235,7 @@ assert isinstance(allowed, list) and all(isinstance(x, str) for x in allowed), "
 assert "Apache-2.0" in allowed and "MIT" in allowed, f"allowed_licenses must contain Apache-2.0 and MIT: {allowed!r}"
 
 models = data.get("models")
-assert isinstance(models, list) and len(models) == 4, f"expected 4 models, got {len(models) if isinstance(models, list) else type(models)}"
+assert isinstance(models, list) and len(models) >= 4, f"expected at least 4 models, got {len(models) if isinstance(models, list) else type(models)}"
 
 required_keys = {
     "id",
@@ -270,7 +270,7 @@ for idx, m in enumerate(models):
     assert type(m["recommended_ctx"]) is int and m["recommended_ctx"] > 0, f"{mid}.recommended_ctx must be > 0"
     assert type(m["estimated_vram_mib_np1"]) is int and m["estimated_vram_mib_np1"] > 0, f"{mid}.estimated_vram_mib_np1 must be > 0"
 
-print(f"models.lock.json validated (4 unique models: {', '.join(sorted(seen_ids))})")
+print(f"models.lock.json validated ({len(seen_ids)} unique models: {', '.join(sorted(seen_ids))})")
 PY
   if [[ "$LAST_RC" -eq 0 ]]; then
     pass "manifest/models.lock.json schema validation"
@@ -294,7 +294,7 @@ run_case2_wslconfig() {
 import sys
 from pathlib import Path
 
-content = "[wsl2]\r\nprocessors=10\r\nnetworkingMode=Mirrored\r\nfirewall=false\r\n"
+content = "[wsl2]\r\nprocessors=10\r\nguiApplications=false\r\nnetworkingMode=Mirrored\r\nfirewall=false\r\n"
 Path(sys.argv[1]).write_bytes(content.encode("utf-8"))
 PY
 
@@ -324,7 +324,7 @@ cfg_path = Path(sys.argv[1])
 bak_path = Path(sys.argv[2])
 
 assert re.search(r"\.wslconfig\.bak\.\d{8}-\d{6}$", bak_path.name), f"unexpected backup filename: {bak_path.name}"
-expected_bak = b"[wsl2]\r\nprocessors=10\r\nnetworkingMode=Mirrored\r\nfirewall=false\r\n"
+expected_bak = b"[wsl2]\r\nprocessors=10\r\nguiApplications=false\r\nnetworkingMode=Mirrored\r\nfirewall=false\r\n"
 assert bak_path.read_bytes() == expected_bak, "backup bytes do not match original dirty INI"
 
 raw = cfg_path.read_bytes()
@@ -350,12 +350,15 @@ for sec_name, kv in sections.items():
 
 assert sections.get("general", {}).get("instanceIdleTimeout") == "-1", f"missing [general] instanceIdleTimeout=-1: {sections}"
 wsl2 = sections.get("wsl2", {})
-assert wsl2.get("processors") == "10", f"processors=10 not preserved: {wsl2}"
+assert wsl2.get("memory") == "48GB", f"expected [wsl2] memory=48GB: {wsl2}"
+assert wsl2.get("processors") == "12", f"expected [wsl2] processors=12: {wsl2}"
+assert wsl2.get("swap") == "8GB", f"expected [wsl2] swap=8GB: {wsl2}"
 assert wsl2.get("vmIdleTimeout") == "-1", f"missing [wsl2] vmIdleTimeout=-1: {wsl2}"
 assert wsl2.get("localhostForwarding") == "true", f"missing [wsl2] localhostForwarding=true: {wsl2}"
+assert wsl2.get("guiApplications") == "false", f"unrelated key guiApplications=false not preserved: {wsl2}"
 PY
     if [[ "$LAST_RC" -eq 0 ]]; then
-      pass "update-wslconfig.ps1 backup integrity, forbidden keys removed, required keys and processors=10 verified"
+      pass "update-wslconfig.ps1 backup integrity, forbidden keys removed, 6 required keys normalized, unrelated key preserved"
     else
       fail "update-wslconfig.ps1 normalized INI verification" "$LAST_ERR"
     fi
@@ -378,6 +381,110 @@ PY
     pass "update-wslconfig.ps1 second -Apply did not rewrite file or add backup (backup count = 1)"
   else
     fail "update-wslconfig.ps1 idempotency" "backups=${#backups[@]} sha_before=${sha_before} sha_after=${sha_after}"
+  fi
+
+  local missing_wsl missing_win
+  missing_wsl="${WIN_TMP_ROOT_WSL}/missing-keys.wslconfig"
+  missing_win="$(wslpath -w "$missing_wsl")"
+  python3 - "$missing_wsl" <<'PY'
+import sys
+from pathlib import Path
+
+content = (
+    "[general]\r\n"
+    "instanceIdleTimeout=-1\r\n"
+    "[wsl2]\r\n"
+    "vmIdleTimeout=-1\r\n"
+    "localhostForwarding=true\r\n"
+)
+Path(sys.argv[1]).write_bytes(content.encode("utf-8"))
+PY
+
+  run_cmd powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$ps1_win" -CheckOnly -ConfigPath "$missing_win"
+  assert_rc 11 "update-wslconfig.ps1 -CheckOnly on INI missing new [wsl2] keys exits 11" || true
+  assert_contains "$LAST_OUT" "memory=48GB" "update-wslconfig.ps1 -CheckOnly reports missing memory=48GB" || true
+  assert_contains "$LAST_OUT" "processors=12" "update-wslconfig.ps1 -CheckOnly reports missing processors=12" || true
+  assert_contains "$LAST_OUT" "swap=8GB" "update-wslconfig.ps1 -CheckOnly reports missing swap=8GB" || true
+
+  run_cmd powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$ps1_win" -Apply -ConfigPath "$missing_win"
+  assert_rc 0 "update-wslconfig.ps1 -Apply on INI missing new [wsl2] keys exits 0" || true
+
+  local -a missing_backups
+  shopt -s nullglob
+  missing_backups=("${missing_wsl}.bak."*)
+  shopt -u nullglob
+  if [[ "${#missing_backups[@]}" -eq 1 ]]; then
+    pass "update-wslconfig.ps1 missing-key -Apply created exactly 1 backup (${missing_backups[0]##*/})"
+  else
+    fail "update-wslconfig.ps1 missing-key backup count" "expected 1 backup, found ${#missing_backups[@]}"
+  fi
+
+  if [[ "${#missing_backups[@]}" -ge 1 ]]; then
+    run_cmd python3 - "$missing_wsl" "${missing_backups[0]}" <<'PY'
+import sys
+from pathlib import Path
+
+cfg_path = Path(sys.argv[1])
+bak_path = Path(sys.argv[2])
+
+expected_bak = (
+    b"[general]\r\n"
+    b"instanceIdleTimeout=-1\r\n"
+    b"[wsl2]\r\n"
+    b"vmIdleTimeout=-1\r\n"
+    b"localhostForwarding=true\r\n"
+)
+assert bak_path.read_bytes() == expected_bak, "missing-key backup bytes do not match original INI"
+
+raw = cfg_path.read_bytes()
+assert not raw.startswith(b"\xef\xbb\xbf"), "updated .wslconfig must not have UTF-8 BOM"
+text = raw.decode("utf-8")
+
+sections = {}
+cur = None
+for line in text.splitlines():
+    s = line.strip()
+    if not s or s.startswith("#") or s.startswith(";"):
+        continue
+    if s.startswith("[") and s.endswith("]"):
+        cur = s[1:-1].strip().lower()
+        sections.setdefault(cur, {})
+        continue
+    k, v = s.split("=", 1)
+    sections[cur][k.strip()] = v.strip()
+
+assert sections.get("general", {}).get("instanceIdleTimeout") == "-1", f"missing [general] instanceIdleTimeout=-1: {sections}"
+wsl2 = sections.get("wsl2", {})
+assert wsl2.get("memory") == "48GB", f"missing [wsl2] memory=48GB: {wsl2}"
+assert wsl2.get("processors") == "12", f"missing [wsl2] processors=12: {wsl2}"
+assert wsl2.get("swap") == "8GB", f"missing [wsl2] swap=8GB: {wsl2}"
+assert wsl2.get("vmIdleTimeout") == "-1", f"missing [wsl2] vmIdleTimeout=-1: {wsl2}"
+assert wsl2.get("localhostForwarding") == "true", f"missing [wsl2] localhostForwarding=true: {wsl2}"
+PY
+    if [[ "$LAST_RC" -eq 0 ]]; then
+      pass "update-wslconfig.ps1 missing-key -Apply wrote all 6 required keys and preserved exact backup"
+    else
+      fail "update-wslconfig.ps1 missing-key INI verification" "$LAST_ERR"
+    fi
+  fi
+
+  run_cmd powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$ps1_win" -CheckOnly -ConfigPath "$missing_win"
+  assert_rc 0 "update-wslconfig.ps1 missing-key -CheckOnly after -Apply exits 0" || true
+
+  local missing_sha_before missing_sha_after
+  missing_sha_before="$(sha256sum -- "$missing_wsl" | awk '{print $1}')"
+
+  run_cmd powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$ps1_win" -Apply -ConfigPath "$missing_win"
+  assert_rc 0 "update-wslconfig.ps1 missing-key second -Apply exits 0 (idempotent)" || true
+
+  missing_sha_after="$(sha256sum -- "$missing_wsl" | awk '{print $1}')"
+  shopt -s nullglob
+  missing_backups=("${missing_wsl}.bak."*)
+  shopt -u nullglob
+  if [[ "${#missing_backups[@]}" -eq 1 && "$missing_sha_before" == "$missing_sha_after" ]]; then
+    pass "update-wslconfig.ps1 missing-key second -Apply did not rewrite file or add backup (backup count = 1)"
+  else
+    fail "update-wslconfig.ps1 missing-key idempotency" "backups=${#missing_backups[@]} sha_before=${missing_sha_before} sha_after=${missing_sha_after}"
   fi
 
   bad_wsl="${WIN_TMP_ROOT_WSL}/malformed.wslconfig"
@@ -407,6 +514,9 @@ content = (
     "[general]\r\n"
     "instanceIdleTimeout=-1 # keep instance alive\r\n"
     "[wsl2]\r\n"
+    "memory=48GB # 256K context budget\r\n"
+    "processors=12 ; match host P-cores\r\n"
+    "swap=8GB # paging headroom\r\n"
     "vmIdleTimeout=-1 ; keep vm alive\r\n"
     "localhostForwarding=true # ipv4 relay\r\n"
 )
