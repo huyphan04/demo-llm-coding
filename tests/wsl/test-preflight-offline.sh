@@ -193,7 +193,21 @@ for f in "${SH_FILES[@]}" tests/wsl/test-preflight-offline.sh; do
 	if grep -q $'\r' "${REPO_ROOT}/${f}"; then fail "no CR bytes: ${f}"; else pass "no CR bytes: ${f}"; fi
 done
 
-mode_of() { git -c safe.directory='*' -C "$REPO_ROOT" ls-files -s -- "$1" 2>/dev/null | awk '{print $1}'; }
+mode_of() {
+	local out
+	out="$(git -c safe.directory='*' -C "$REPO_ROOT" ls-files -s -- "$1" 2>/dev/null | awk '{print $1}')"
+	if [[ -z "$out" && -f "${REPO_ROOT}/.git" ]] && command -v wslpath >/dev/null 2>&1; then
+		local gd gd_wsl
+		gd="$(sed -n 's/^gitdir:[[:space:]]*//p' "${REPO_ROOT}/.git" | tr -d '\r' | head -n 1)"
+		if [[ "$gd" =~ ^[A-Za-z]:[/\\] ]]; then
+			gd_wsl="$(wslpath -u "$gd" 2>/dev/null || true)"
+			if [[ -n "$gd_wsl" ]]; then
+				out="$(git -c safe.directory='*' --git-dir="$gd_wsl" --work-tree="$REPO_ROOT" ls-files -s -- "$1" 2>/dev/null | awk '{print $1}')"
+			fi
+		fi
+	fi
+	printf '%s\n' "$out"
+}
 for f in scripts/wsl/preflight.sh scripts/wsl/deploy-service.sh tests/wsl/test-preflight-offline.sh; do
 	got="$(mode_of "$f")"
 	if [[ "$got" == 100755 ]]; then pass "git mode 100755: ${f}"; else fail "git mode of ${f}: expected 100755, got '${got}'"; fi
@@ -218,9 +232,9 @@ else
 		'-fa on' '-ctk ${LOCAL_AI_CACHE_TYPE_K}' '-ctv ${LOCAL_AI_CACHE_TYPE_V}'
 		'--cache-ram ${LOCAL_AI_CACHE_RAM_MIB}' '--load-mode ${LOCAL_AI_LOAD_MODE}'
 		'--api-key-file ${LOCAL_AI_API_KEY_FILE}' '--cors-origins ${LOCAL_AI_CORS_ORIGINS}'
-		'--timeout 300' '--no-webui'
+		'--timeout 1200' '--no-webui'
 		'Restart=on-failure' 'RestartSec=3' 'RestartPreventExitStatus=10 11 12 14'
-		'MemoryMax=12G' 'OOMScoreAdjust=-200' 'NoNewPrivileges=true' 'PrivateTmp=true'
+		'MemoryHigh=28G' 'MemoryMax=32G' 'OOMScoreAdjust=-200' 'NoNewPrivileges=true' 'PrivateTmp=true'
 		'ProtectSystem=strict' 'ProtectHome=true'
 		'ReadOnlyPaths=-/opt/local-ai -/var/lib/local-ai/models -/etc/local-ai'
 		'IPAddressDeny=any' 'IPAddressAllow=127.0.0.1/32'
@@ -294,13 +308,18 @@ check "ALIAS underscore" 12 LOCAL_AI_ALIAS=local_coder
 check "ALIAS empty" 12 LOCAL_AI_ALIAS=
 check "ALIAS digits" 0 LOCAL_AI_ALIAS=a1-b2
 check "CTX 4096" 0 LOCAL_AI_CTX_SIZE=4096
-check "CTX 65536" 0 LOCAL_AI_CTX_SIZE=65536
 check "CTX 4352 (17*256)" 0 LOCAL_AI_CTX_SIZE=4352
+check "CTX 65536" 0 LOCAL_AI_CTX_SIZE=65536
+check "CTX 65792 (257*256)" 0 LOCAL_AI_CTX_SIZE=65792
+check "CTX 131072" 0 LOCAL_AI_CTX_SIZE=131072
+check "CTX 262144 (max, 1024*256)" 0 LOCAL_AI_CTX_SIZE=262144
 check "CTX 4095" 12 LOCAL_AI_CTX_SIZE=4095
-check "CTX 65537" 12 LOCAL_AI_CTX_SIZE=65537
-check "CTX 65792 (257*256)" 12 LOCAL_AI_CTX_SIZE=65792
-check "CTX 8000 not multiple of 256" 12 LOCAL_AI_CTX_SIZE=8000
 check "CTX 4097" 12 LOCAL_AI_CTX_SIZE=4097
+check "CTX 8000 not multiple of 256" 12 LOCAL_AI_CTX_SIZE=8000
+check "CTX 65537 (not multiple of 256)" 12 LOCAL_AI_CTX_SIZE=65537
+check "CTX 262143 (not multiple of 256)" 12 LOCAL_AI_CTX_SIZE=262143
+check "CTX 262145 (> max)" 12 LOCAL_AI_CTX_SIZE=262145
+check "CTX 262400 (1025*256 > max)" 12 LOCAL_AI_CTX_SIZE=262400
 check "CTX abc" 12 LOCAL_AI_CTX_SIZE=abc
 check "PARALLEL 2" 0 LOCAL_AI_PARALLEL=2
 check "PARALLEL 0" 12 LOCAL_AI_PARALLEL=0
@@ -314,14 +333,22 @@ check "UBATCH == BATCH" 0 LOCAL_AI_UBATCH_SIZE=2048
 check "UBATCH > BATCH" 12 LOCAL_AI_UBATCH_SIZE=2049
 check "UBATCH 4096 > BATCH 2048" 12 LOCAL_AI_UBATCH_SIZE=4096
 check "K=V=f16" 0 LOCAL_AI_CACHE_TYPE_K=f16 LOCAL_AI_CACHE_TYPE_V=f16
+check "K=V=bf16" 0 LOCAL_AI_CACHE_TYPE_K=bf16 LOCAL_AI_CACHE_TYPE_V=bf16
+check "K=V=f8_e4m3" 0 LOCAL_AI_CACHE_TYPE_K=f8_e4m3 LOCAL_AI_CACHE_TYPE_V=f8_e4m3
+check "K=V=q8_0" 0 LOCAL_AI_CACHE_TYPE_K=q8_0 LOCAL_AI_CACHE_TYPE_V=q8_0
 check "K=V=q4_0" 0 LOCAL_AI_CACHE_TYPE_K=q4_0 LOCAL_AI_CACHE_TYPE_V=q4_0
-check "K=f16 V=q8_0" 12 LOCAL_AI_CACHE_TYPE_K=f16
-check "K=q8_0 V=f16" 12 LOCAL_AI_CACHE_TYPE_V=f16
+check "K=f16 V=q8_0" 12 LOCAL_AI_CACHE_TYPE_K=f16 LOCAL_AI_CACHE_TYPE_V=q8_0
+check "K=q8_0 V=f16" 12 LOCAL_AI_CACHE_TYPE_K=q8_0 LOCAL_AI_CACHE_TYPE_V=f16
+check "K=bf16 V=f8_e4m3" 12 LOCAL_AI_CACHE_TYPE_K=bf16 LOCAL_AI_CACHE_TYPE_V=f8_e4m3
+check "K=f8_e4m3 V=q8_0" 12 LOCAL_AI_CACHE_TYPE_K=f8_e4m3 LOCAL_AI_CACHE_TYPE_V=q8_0
 check "K=V=q5_0 not in set" 12 LOCAL_AI_CACHE_TYPE_K=q5_0 LOCAL_AI_CACHE_TYPE_V=q5_0
+check "K=V=f32 not in set" 12 LOCAL_AI_CACHE_TYPE_K=f32 LOCAL_AI_CACHE_TYPE_V=f32
 check "K empty" 12 LOCAL_AI_CACHE_TYPE_K=
 check "CACHE_RAM 0" 0 LOCAL_AI_CACHE_RAM_MIB=0
 check "CACHE_RAM 6144" 0 LOCAL_AI_CACHE_RAM_MIB=6144
-check "CACHE_RAM 6145" 12 LOCAL_AI_CACHE_RAM_MIB=6145
+check "CACHE_RAM 8192" 0 LOCAL_AI_CACHE_RAM_MIB=8192
+check "CACHE_RAM 16384 (max)" 0 LOCAL_AI_CACHE_RAM_MIB=16384
+check "CACHE_RAM 16385 (> max)" 12 LOCAL_AI_CACHE_RAM_MIB=16385
 check "CACHE_RAM -1" 12 LOCAL_AI_CACHE_RAM_MIB=-1
 check "CACHE_RAM abc" 12 LOCAL_AI_CACHE_RAM_MIB=abc
 for lm in mmap none dio; do check "LOAD_MODE ${lm}" 0 "LOCAL_AI_LOAD_MODE=${lm}"; done

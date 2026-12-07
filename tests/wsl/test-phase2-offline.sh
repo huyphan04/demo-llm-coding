@@ -165,6 +165,71 @@ PY
 		run_cmd bash -n "${REPO_ROOT}/${sh_rel}"
 		assert_rc 0 "bash -n ${sh_rel}" || true
 	done
+
+	run_cmd python3 - "${REPO_ROOT}/manifest/models.lock.json" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+doc = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+models = doc.get("models") or []
+errors = []
+
+ids = [m.get("id") for m in models]
+if len(models) != 5 or len(set(ids)) != 5:
+    errors.append(f"models: expected 5 unique models, got {len(models)} ({len(set(ids))} unique): {ids}")
+
+by_id = {m.get("id"): m for m in models if isinstance(m, dict)}
+
+def expect_fields(mid: str, expected: dict) -> None:
+    entry = by_id.get(mid)
+    if entry is None:
+        errors.append(f"missing model id {mid!r}")
+        return
+    for key, exp_val in expected.items():
+        got_val = entry.get(key)
+        if got_val != exp_val:
+            errors.append(f"{mid}.{key}: expected {exp_val!r}, got {got_val!r}")
+
+expect_fields("qwen3.5-9b-q5_k_m", {
+    "role": "agent",
+    "selection_state": "256k-target-primary",
+    "recommended_ctx": 262144,
+    "license": "Apache-2.0",
+    "size_bytes": 6577841376,
+    "sha256": "dc2a39aef291f91a9116ad214058da0d86eb648743a124bd8c333787c4b9c91c",
+})
+
+expect_fields("qwen3.5-9b-q4_k_m", {
+    "role": "agent",
+    "selection_state": "256k-target-fallback",
+    "recommended_ctx": 262144,
+    "license": "Apache-2.0",
+    "size_bytes": 5680522464,
+    "sha256": "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8",
+    "hf_repo": "unsloth/Qwen3.5-9B-GGUF",
+    "filename": "Qwen3.5-9B-Q4_K_M.gguf",
+    "download_path": "Qwen3.5-9B-Q4_K_M.gguf",
+})
+
+q4 = by_id.get("qwen3.5-9b-q4_k_m")
+if q4 is not None:
+    vram = q4.get("estimated_vram_mib_np1")
+    if type(vram) is not int or vram <= 0:
+        errors.append(f"qwen3.5-9b-q4_k_m.estimated_vram_mib_np1: expected int > 0, got {vram!r}")
+
+if errors:
+    for err in errors:
+        print(err, file=sys.stderr)
+    sys.exit(1)
+
+print(f"Verified 5 unique models and 256K target contracts in {sys.argv[1]}")
+PY
+	if [[ "$LAST_RC" -eq 0 ]]; then
+		pass "Manifest 256K contract check (${LAST_OUT})"
+	else
+		fail "Manifest 256K contract check" "$LAST_ERR"
+	fi
 }
 
 run_group2_profile_schema() {
@@ -256,7 +321,7 @@ assert env_map["LOCAL_AI_ALIAS"] == exp_alias and re.fullmatch(r"[a-z0-9-]+", en
 )
 
 ctx_size = parse_int("LOCAL_AI_CTX_SIZE")
-assert 4096 <= ctx_size <= 65536 and ctx_size % 256 == 0, f"invalid LOCAL_AI_CTX_SIZE={ctx_size}"
+assert 4096 <= ctx_size <= 262144 and ctx_size % 256 == 0, f"invalid LOCAL_AI_CTX_SIZE={ctx_size}"
 
 parallel = parse_int("LOCAL_AI_PARALLEL")
 assert 1 <= parallel <= 2, f"invalid LOCAL_AI_PARALLEL={parallel}"
@@ -267,10 +332,10 @@ assert 0 < ubatch <= batch, f"requires 0 < ubatch ({ubatch}) <= batch ({batch})"
 
 ctk = env_map["LOCAL_AI_CACHE_TYPE_K"]
 ctv = env_map["LOCAL_AI_CACHE_TYPE_V"]
-assert ctk == ctv and ctk in {"f16", "q8_0", "q4_0"}, f"invalid cache types K={ctk!r} V={ctv!r}"
+assert ctk == ctv and ctk in {"f16", "bf16", "f8_e4m3", "q8_0", "q4_0"}, f"invalid cache types K={ctk!r} V={ctv!r}"
 
 cache_ram = parse_int("LOCAL_AI_CACHE_RAM_MIB")
-assert 0 <= cache_ram <= 6144, f"invalid LOCAL_AI_CACHE_RAM_MIB={cache_ram}"
+assert 0 <= cache_ram <= 16384, f"invalid LOCAL_AI_CACHE_RAM_MIB={cache_ram}"
 
 assert env_map["LOCAL_AI_LOAD_MODE"] in {"auto", "mmap", "none", "dio"}, (
     f"invalid LOCAL_AI_LOAD_MODE={env_map['LOCAL_AI_LOAD_MODE']!r}"
